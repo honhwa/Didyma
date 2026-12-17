@@ -10,6 +10,20 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
+## 1.0.2 - 2026-12-17
+
+### Fixed
+
+- Data viewer: flat buttons that follow the theme, the views as one segmented control with the chosen
+  one in the accent colour, and Save standing out.
+- Hover: the index and classification markers sit beside the column name, where a narrow hover
+  no longer cuts them off.
+- Setup says Update to 1.0.2 (or Go back to) when another version is installed, and shows which one.
+
+### Changed
+
+- The setup demo, the settings and the README use a made-up airline for their examples.
+
 ## 1.0.1 - 2026-12-17
 
 ### Fixed
