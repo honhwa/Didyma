@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Data.SqlTypes;
 using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.SqlServer.Management.UI.Grid;
@@ -22,6 +23,10 @@ internal sealed class GridInternals
     private readonly PropertyInfo _columnNames;
     private readonly MethodInfo _typeName;
     private readonly MethodInfo _isNull;
+    // Optional, for the cell viewer only: without them it reads the grid text and assumes SSMS's default cap.
+    private readonly MethodInfo? _cellData;
+    private readonly FieldInfo? _storage;
+    private readonly PropertyInfo? _maxCharsToStore;
 
     private GridInternals(FieldInfo resultsControl, EventInfo executionCompleted, FieldInfo tabHost, Type resultSet, PropertyInfo columnNames, MethodInfo typeName, MethodInfo isNull)
     {
@@ -32,6 +37,9 @@ internal sealed class GridInternals
         _columnNames = columnNames;
         _typeName = typeName;
         _isNull = isNull;
+        _cellData = resultSet.GetMethod("GetCellData", Instance, null, new[] { typeof(long), typeof(int) }, null);
+        _storage = resultSet.GetField("m_storage", Instance);
+        _maxCharsToStore = _storage?.FieldType.GetProperty("MaxCharsToStore", Instance);
     }
 
     /// <summary>SqlScriptEditorControl.m_sqlResultsControl: the query window's DisplaySQLResultsControl.</summary>
@@ -118,4 +126,39 @@ internal sealed class GridInternals
     /// <summary>Whether a cell is a real NULL (rather than the text "NULL"), as a fast delegate for one grid's storage.</summary>
     public Func<long, int, bool> NullTest(IGridStorage storage) =>
         (Func<long, int, bool>)Delegate.CreateDelegate(typeof(Func<long, int, bool>), storage, _isNull);
+
+    /// <summary>
+    /// A binary cell's bytes as SSMS stored them (QEResultSet.GetCellData gives a SqlBinary): up to the
+    /// Maximum Characters Retrieved count, twice what its "0x…" text shows. Null for other cells or when SSMS cannot say.
+    /// </summary>
+    public byte[]? Bytes(IGridStorage storage, long row, int storageColumn)
+    {
+        try
+        {
+            return _cellData?.Invoke(storage, new object[] { row, storageColumn }) switch
+            {
+                SqlBinary { IsNull: false } binary => binary.Value,
+                SqlBytes { IsNull: false } bytes => bytes.Value,
+                byte[] bytes => bytes,
+                _ => null,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>How many characters (bytes for binary) of a value SSMS keeps per cell: Results to Grid > Maximum Characters Retrieved, at most 10 MB.</summary>
+    public int? MaxCharsToStore(IGridStorage storage)
+    {
+        try
+        {
+            return _maxCharsToStore?.GetValue(_storage!.GetValue(storage)) as int?;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }
