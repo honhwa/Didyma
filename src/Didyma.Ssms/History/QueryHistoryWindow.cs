@@ -48,6 +48,7 @@ internal sealed class HistoryRow
     public string QueryText { get; }
     public int Size => Entry.Size;
     public DateTime ExecutedOn { get; }
+    public DateTime Day => ExecutedOn.Date;
     public long DurationMs => Entry.DurationMs ?? -1;
     public string Duration => QueryHistory.FormatDuration(Entry.DurationMs);
     public string Source => Entry.Source;
@@ -89,7 +90,37 @@ internal sealed class HistoryRow
 }
 
 /// <summary>
-/// The query history: a toolbar with search, period, CSV export and clear; a grid of runs with
+/// Whether a history group is open, by its name, for the group headers' fold toggles: kept here so
+/// a group stays folded when the grid is refilled after the next run. Public for the XAML that uses it.
+/// </summary>
+public sealed class HistoryGroupFolds : IValueConverter
+{
+    public static readonly HistoryGroupFolds Instance = new();
+
+    internal readonly HashSet<string> Folded = new(StringComparer.Ordinal);
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => !(value is string name && Folded.Contains(name));
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+/// <summary>A group's name as its header shows it: Today, Yesterday or the date for days, (Blanks) for an empty value.</summary>
+internal sealed class HistoryGroupName : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture) => value switch
+    {
+        DateTime day when day == DateTime.Today => "Today",
+        DateTime day when day == DateTime.Today.AddDays(-1) => "Yesterday",
+        DateTime day => day.ToString("D", CultureInfo.CurrentCulture),
+        string { Length: 0 } or null => "(Blanks)",
+        _ => value.ToString(),
+    };
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) => Binding.DoNothing;
+}
+
+/// <summary>
+/// The query history: a toolbar with search, period, grouping, CSV export and clear; a grid of runs with
 /// their result, size, time, duration, source, server, user and database; and the selected
 /// query in full, coloured, with line numbers. Double-click opens a query in a new window.
 /// </summary>
@@ -106,13 +137,77 @@ internal sealed class QueryHistoryControl : UserControl
         ("All", _ => null),
     };
 
+    // Group by: the row property and its order, ahead of the column the grid is sorted on.
+    private static readonly (string Label, string? Property, ListSortDirection Order)[] Groups =
+    {
+        ("None", null, ListSortDirection.Ascending),
+        ("Day", nameof(HistoryRow.Day), ListSortDirection.Descending),
+        ("Status", nameof(HistoryRow.StatusText), ListSortDirection.Ascending),
+        ("Source", nameof(HistoryRow.Source), ListSortDirection.Ascending),
+        ("Server", nameof(HistoryRow.Server), ListSortDirection.Ascending),
+        ("User", nameof(HistoryRow.User), ListSortDirection.Ascending),
+        ("Database", nameof(HistoryRow.Database), ListSortDirection.Ascending),
+    };
+
+    // A header per group with a fold toggle, the name and the count; the rows below fold with it.
+    private const string GroupXaml = @"
+<GroupStyle xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+            xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+            xmlns:h='clr-namespace:Didyma.Ssms.History;assembly=Didyma.Ssms'>
+  <GroupStyle.ContainerStyle>
+    <Style TargetType='GroupItem'>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='GroupItem'>
+            <ControlTemplate.Resources>
+              <BooleanToVisibilityConverter x:Key='Shown' />
+            </ControlTemplate.Resources>
+            <DockPanel>
+              <ToggleButton x:Name='Fold' DockPanel.Dock='Top' Focusable='False' Cursor='Hand'
+                            Foreground='{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGrid}}'
+                            IsChecked='{Binding Name, Mode=OneWay, Converter={x:Static h:HistoryGroupFolds.Instance}}'>
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType='ToggleButton'>
+                    <Grid Background='Transparent'>
+                      <Border Background='{TemplateBinding Foreground}' Opacity='0.07' />
+                      <Border Background='{TemplateBinding Foreground}' Opacity='0.18' Height='1' VerticalAlignment='Bottom' />
+                      <StackPanel Orientation='Horizontal' Margin='6,4,6,4'>
+                        <Path x:Name='Chevron' Data='M 0 0 L 4 4 L 0 8 Z' Fill='{TemplateBinding Foreground}' VerticalAlignment='Center' Margin='3,0,10,0' RenderTransformOrigin='0.5,0.5' />
+                        <ContentPresenter VerticalAlignment='Center' />
+                      </StackPanel>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property='IsChecked' Value='True'>
+                        <Setter TargetName='Chevron' Property='RenderTransform'>
+                          <Setter.Value><RotateTransform Angle='90' /></Setter.Value>
+                        </Setter>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+                <StackPanel Orientation='Horizontal'>
+                  <TextBlock Text='{Binding Name}' FontWeight='SemiBold' />
+                  <TextBlock Text='{Binding ItemCount, StringFormat={}{0:N0}}' Opacity='0.6' Margin='10,0,0,0' />
+                </StackPanel>
+              </ToggleButton>
+              <ItemsPresenter Visibility='{Binding IsChecked, ElementName=Fold, Converter={StaticResource Shown}}' />
+            </DockPanel>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </GroupStyle.ContainerStyle>
+</GroupStyle>";
+
     private readonly TextBox _search = new() { Width = 220, Padding = new Thickness(4, 2, 22, 2), VerticalContentAlignment = VerticalAlignment.Center };
     private readonly TextBlock _periodText = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _groupText = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _count = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 8, 0) };
     private readonly DataGrid _grid = new();
     private readonly SqlPreview _preview = new();
     private readonly DispatcherTimer _searchDelay = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private int _period = 1;
+    private int _group;
     private List<HistoryRow> _rows = new();
     // Per column, the values left ticked in its filter; a column without an entry shows every value.
     private readonly Dictionary<string, HashSet<string>> _filters = new();
@@ -185,6 +280,12 @@ internal sealed class QueryHistoryControl : UserControl
         DockPanel.SetDock(period, Dock.Left);
         bar.Children.Add(period);
 
+        var group = ToolButton(KnownMonikers.GroupBy, _groupText, "Group the runs by a column");
+        group.Margin = new Thickness(10, 0, 0, 0);
+        group.Click += (_, _) => ShowGroups(group);
+        DockPanel.SetDock(group, Dock.Left);
+        bar.Children.Add(group);
+
         var export = ToolButton(KnownMonikers.ExportData, new TextBlock { Text = "Export to CSV...", VerticalAlignment = VerticalAlignment.Center }, "Save the runs shown as a CSV file");
         export.Margin = new Thickness(10, 0, 0, 0);
         export.Click += (_, _) => ExportCsv();
@@ -211,6 +312,7 @@ internal sealed class QueryHistoryControl : UserControl
         DockPanel.SetDock(_count, Dock.Right);
         bar.Children.Add(_count);
         UpdatePeriodText();
+        _groupText.Text = $"Group by: {Groups[_group].Label}  \u25BE";
         return bar;
     }
 
@@ -242,6 +344,46 @@ internal sealed class QueryHistoryControl : UserControl
         menu.IsOpen = true;
     }
 
+    private void ShowGroups(FrameworkElement anchor)
+    {
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        for (var i = 0; i < Groups.Length; i++)
+        {
+            var index = i;
+            var item = new MenuItem { Header = Groups[i].Label, IsCheckable = true, IsChecked = i == _group };
+            item.Click += (_, _) =>
+            {
+                _group = index;
+                _groupText.Text = $"Group by: {Groups[_group].Label}  \u25BE";
+                HistoryGroupFolds.Instance.Folded.Clear();
+                if (_grid.ItemsSource is ICollectionView view) Arrange(view);
+            };
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    /// <summary>The grouping, then the sorted column, on the grid's view.</summary>
+    private void Arrange(ICollectionView view)
+    {
+        // Read first: clearing the view's sort clears the columns' sort arrows too.
+        var sorted = _grid.Columns.FirstOrDefault(c => c.SortDirection is not null);
+        var direction = sorted?.SortDirection;
+        var property = Groups[_group].Property;
+        using (view.DeferRefresh())
+        {
+            view.GroupDescriptions.Clear();
+            view.SortDescriptions.Clear();
+            // The sorts go in before the grouping, so the grid adds no ascending sort of its own for the group.
+            if (property is not null) view.SortDescriptions.Add(new SortDescription(property, Groups[_group].Order));
+            if (sorted is not null) view.SortDescriptions.Add(new SortDescription(sorted.SortMemberPath, direction!.Value));
+            if (property is not null) view.GroupDescriptions.Add(new PropertyGroupDescription(property, new HistoryGroupName()));
+        }
+
+        if (sorted is not null) sorted.SortDirection = direction;
+    }
+
     private void UpdatePeriodText()
     {
         var now = DateTime.Now;
@@ -264,6 +406,29 @@ internal sealed class QueryHistoryControl : UserControl
         _grid.EnableRowVirtualization = true;
         _grid.EnableColumnVirtualization = true;
         VirtualizingPanel.SetVirtualizationMode(_grid, VirtualizationMode.Recycling);
+        VirtualizingPanel.SetIsVirtualizingWhenGrouping(_grid, true);
+        _grid.GroupStyle.Add((GroupStyle)System.Windows.Markup.XamlReader.Parse(GroupXaml));
+        // Folding a group is remembered by its name, so it stays folded when the grid is refilled.
+        RoutedEventHandler fold = (_, e) =>
+        {
+            if (e.OriginalSource is ToggleButton { Name: "Fold", DataContext: CollectionViewGroup { Name: string name } } toggle)
+            {
+                if (toggle.IsChecked == true) HistoryGroupFolds.Instance.Folded.Remove(name);
+                else HistoryGroupFolds.Instance.Folded.Add(name);
+            }
+        };
+        _grid.AddHandler(ToggleButton.CheckedEvent, fold);
+        _grid.AddHandler(ToggleButton.UncheckedEvent, fold);
+        // While grouped, a click on a column header sorts inside the groups, which keep their order.
+        _grid.Sorting += (_, e) =>
+        {
+            if (Groups[_group].Property is null || _grid.ItemsSource is not ICollectionView view) return;
+            e.Handled = true;
+            var direction = e.Column.SortDirection == ListSortDirection.Ascending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+            foreach (var column in _grid.Columns) column.SortDirection = null;
+            e.Column.SortDirection = direction;
+            Arrange(view);
+        };
         _grid.SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         _grid.SetResourceReference(DataGrid.RowBackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         _grid.SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
@@ -482,12 +647,12 @@ internal sealed class QueryHistoryControl : UserControl
             var keep = Selected?.Id;
             var rows = _rows = found.Select(e => new HistoryRow(e)).ToList();
             var view = CollectionViewSource.GetDefaultView(rows);
-            if (_grid.Columns.FirstOrDefault(c => c.SortDirection is not null) is { } sorted)
-            {
-                view.SortDescriptions.Add(new SortDescription(sorted.SortMemberPath, sorted.SortDirection!.Value));
-            }
-
+            var sorted = _grid.Columns.FirstOrDefault(c => c.SortDirection is not null);
+            var direction = sorted?.SortDirection;
             _grid.ItemsSource = view;
+            // A new source drops the grid's sort, which would leave the runs unsorted after the next refill.
+            if (sorted is not null) sorted.SortDirection = direction;
+            Arrange(view);
             ApplyFilters();
             var again = rows.FirstOrDefault(r => keep is { Length: > 0 } && r.Entry.Id == keep) ?? view.Cast<HistoryRow>().FirstOrDefault();
             _grid.SelectedItem = again;
