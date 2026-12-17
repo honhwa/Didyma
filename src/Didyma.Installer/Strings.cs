@@ -4,16 +4,16 @@ namespace Didyma.Installer;
 internal static class Strings
 {
     public const string Tagline = "Knows your query before you finish it.";
-    public const string WelcomeTitle = "Didyma for SSMS 22";
-    public const string WelcomeText = "Open-source SQL completion at the speed of thought. Installs for your Windows user only; no administrator rights needed.";
-    public static readonly string[] Features =
+    public const string Lead = "Open-source SQL completion for SQL Server Management Studio 22.";
+    public const string PerUser = "For your Windows user only · no administrator rights";
+    public const string DemoName = "A short demo of Didyma completing a query as it is typed";
+    public static readonly string[] DemoCaptions =
     {
-        "Finds by initials: SOD → SalesOrderDetail",
-        "Every database and linked server in one list",
-        "Whole JOIN ... ON clauses, even without foreign keys",
-        "Tab: * → columns, INSERT templates, snippets",
-        "Query History: every query you run",
+        "Initials find the table: soh → SalesOrderHeader, alias included.",
+        "After JOIN, whole joins are ready, ON clause and all.",
+        "Tab on * writes out every column.",
     };
+    public const string DemoTabHint = "write the {0} columns";
     public const string Install = "Install";
     public const string Repair = "Repair";
     public const string Uninstall = "Uninstall";
