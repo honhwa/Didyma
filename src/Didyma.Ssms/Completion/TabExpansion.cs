@@ -22,7 +22,7 @@ internal static class TabExpansion
             var connection = ActiveConnection.Capture();
             ICatalogSource catalog = connection is null ? EmptyCatalog.Instance : CatalogStore.For(connection);
             return TabExpander.TryExpand(view.TextBuffer.CurrentSnapshot.GetText(), view.Caret.Position.BufferPosition.Position,
-                catalog, connection?.Database, SnippetStore.All, UserSettings.Current.TabOptions);
+                catalog, connection?.Database, SnippetStore.All, UserSettings.Current.TabOptions, SnippetVariables.Current());
         }
         catch (Exception ex)
         {
@@ -40,6 +40,7 @@ internal static class TabExpansion
             var selection = new SnapshotSpan(after, edit.SelectionStart, edit.SelectionLength);
             view.Selection.Select(selection, isReversed: false);
             view.Caret.MoveTo(selection.End);
+            if (edit.Fields is { Count: > 0 } && view is IWpfTextView wpf) SnippetSession.Start(wpf, edit.Fields, edit.Finish);
             return true;
         }
         catch (Exception ex)

@@ -31,8 +31,8 @@ public class SnippetTests
     }
 
     [Fact]
-    public void Name_then_tab_writes_the_body_with_the_caret_at_the_marker() =>
-        Assert.Equal("DROP TABLE IF EXISTS #Temp;\nCREATE TABLE #Temp\n(\n    Id INT NOT NULL|\n);", Expand("createtemp|"));
+    public void Name_then_tab_writes_the_body_and_starts_at_its_first_field() =>
+        Assert.Equal("DROP TABLE IF EXISTS #|Temp;\nCREATE TABLE #Temp\n(\n    Id INT NOT NULL\n);", Expand("createtemp|"));
 
     [Fact]
     public void Body_lines_keep_the_indent_of_the_line()

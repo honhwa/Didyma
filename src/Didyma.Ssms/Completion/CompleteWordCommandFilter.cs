@@ -71,6 +71,26 @@ internal sealed class CompleteWordCommandFilter : IOleCommandTarget
     public int Exec(ref Guid pguidCmdGroup, uint nCmdID, uint nCmdexecopt, IntPtr pvaIn, IntPtr pvaOut)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        // A snippet's fields: Tab and Shift+Tab move between them, Enter finishes, Esc leaves them.
+        if (pguidCmdGroup == VSConstants.VSStd2K && SnippetSession.For(_view) is { } session && !_broker.IsCompletionActive(_view))
+        {
+            switch ((VSConstants.VSStd2KCmdID)nCmdID)
+            {
+                case VSConstants.VSStd2KCmdID.TAB:
+                    session.Next();
+                    return VSConstants.S_OK;
+                case VSConstants.VSStd2KCmdID.BACKTAB:
+                    session.Previous();
+                    return VSConstants.S_OK;
+                case VSConstants.VSStd2KCmdID.RETURN:
+                    session.End();
+                    return VSConstants.S_OK;
+                case VSConstants.VSStd2KCmdID.CANCEL:
+                    session.End(moveCaret: false);
+                    return VSConstants.S_OK;
+            }
+        }
+
         if (pguidCmdGroup == VSConstants.VSStd2K &&
             (((VSConstants.VSStd2KCmdID)nCmdID is VSConstants.VSStd2KCmdID.COMPLETEWORD or VSConstants.VSStd2KCmdID.SHOWMEMBERLIST or VSConstants.VSStd2KCmdID.AUTOCOMPLETE && TryOpen()) ||
              ((VSConstants.VSStd2KCmdID)nCmdID == VSConstants.VSStd2KCmdID.TAB && TryExpand())))

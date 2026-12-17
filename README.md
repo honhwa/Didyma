@@ -92,16 +92,22 @@ Snippets live in `%APPDATA%\Didyma\Snippets`, one folder per category, one `.sql
 
 ```sql
 -- Drop and create a #temp table
-DROP TABLE IF EXISTS #Temp;
-CREATE TABLE #Temp
+DROP TABLE IF EXISTS #$name:Temp$;
+CREATE TABLE #$name$
 (
     Id INT NOT NULL$cursor$
 );
 ```
 
-The file name is what you type before Tab, the first comment line is the description, and
-`$cursor$` is where the caret lands. Add, edit or delete files; Didyma picks changes up immediately
-and never overwrites a file you changed.
+The file name is what you type before Tab and the first comment line is the description. In the body:
+
+| Marker | Does |
+|---|---|
+| `$name$`, `$name:default$` | A field. After the snippet is written the first field is selected; `Tab` / `Shift+Tab` move between fields, and every field with the same name changes as you type in one. |
+| `$cursor$` | Where the caret goes when you press `Enter` to finish (`Esc` just leaves the fields). |
+| `$DATE$`, `$TIME$`, `$USER$`, `$LOGIN$`, `$SERVER$`, `$DB$` | Filled in when the snippet is written: today, now, your Windows user, and the query window's login, server and database. |
+
+Add, edit or delete files; Didyma picks changes up immediately and never overwrites a file you changed.
 
 ## Safety and long runs
 

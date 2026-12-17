@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.ComponentModel.Composition;
 using System.Threading;
 using Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion;
@@ -85,15 +86,22 @@ internal sealed class SqlCompletionCommitManager : IAsyncCompletionCommitManager
             var span = session.ApplicableToSpan.GetSpan(buffer.CurrentSnapshot);
             var insert = candidate.InsertText;
             var caretOffset = insert.Length;
+            IReadOnlyList<Didyma.Core.Snippets.SnippetField>? fields = null;
             if (candidate.Snippet is { } snippet)
             {
-                // A snippet keeps the line's indent and lands the caret on its $cursor$.
+                // A snippet keeps the line's indent and lands the caret on its $cursor$, or first on its fields.
                 var (indent, newline) = Didyma.Core.Expansion.TabExpander.LayoutAt(span.Snapshot.GetText(), span.Start.Position);
-                (insert, caretOffset) = snippet.Render(indent, newline);
+                var rendered = snippet.RenderFields(indent, newline, SnippetVariables.Current());
+                (insert, caretOffset, fields) = (rendered.Text, rendered.Cursor, rendered.Fields);
             }
 
             var snapshot = buffer.Replace(span, insert);
             _view.Caret.MoveTo(new SnapshotPoint(snapshot, span.Start.Position + caretOffset));
+            if (fields is { Count: > 0 } && _view is IWpfTextView wpf)
+            {
+                var start = span.Start.Position;
+                SnippetSession.Start(wpf, fields.Select(f => f with { Start = start + f.Start }).ToList(), start + caretOffset);
+            }
 
             if (candidate.Retrigger)
             {

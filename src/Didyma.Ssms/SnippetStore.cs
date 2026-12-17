@@ -88,6 +88,12 @@ internal static class SnippetStore
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 File.Move(copies[0], target);
             }
+            else if (copies.Count == 1 && DefaultSnippets.Replaced.TryGetValue(snippet.Name, out var previous) &&
+                     Snippet.Parse(snippet.Name, File.ReadAllText(copies[0])).Body == previous)
+            {
+                // Still the earlier built-in body, never edited: it takes the improved one.
+                File.WriteAllText(copies[0], text);
+            }
         }
 
         File.WriteAllText(VersionFile, DefaultSnippets.Version.ToString());

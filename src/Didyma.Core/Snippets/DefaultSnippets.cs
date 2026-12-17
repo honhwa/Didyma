@@ -10,7 +10,21 @@ namespace Didyma.Core.Snippets;
 public static class DefaultSnippets
 {
     /// <summary>Raised whenever this list changes, so an existing snippet folder receives the new ones.</summary>
-    public const int Version = 2;
+    public const int Version = 3;
+
+    /// <summary>
+    /// Bodies earlier releases wrote that a later one improved; a file still holding one of them
+    /// was never edited, so it takes the new body. A file the user changed is never touched.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> Replaced { get; } = new Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase)
+    {
+        ["grp"] = "SELECT $cursor$, COUNT(*) AS [Count]\nFROM \nGROUP BY \nORDER BY [Count] DESC;",
+        ["dupes"] = "SELECT $cursor$, COUNT(*) AS Copies\nFROM \nGROUP BY \nHAVING COUNT(*) > 1\nORDER BY Copies DESC;",
+        ["dedupe"] = "WITH Ranked AS\n(\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY $cursor$ ORDER BY ) AS Rn\n    FROM \n)\nDELETE FROM Ranked WHERE Rn > 1;",
+        ["topn"] = "WITH Ranked AS\n(\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY $cursor$ ORDER BY  DESC) AS Rn\n    FROM \n)\nSELECT * FROM Ranked WHERE Rn <= 3;",
+        ["upd"] = "UPDATE T\nSET T. = S.\nFROM $cursor$ AS T\nJOIN  AS S ON S. = T.\nWHERE ;",
+        ["createtemp"] = "DROP TABLE IF EXISTS #Temp;\nCREATE TABLE #Temp\n(\n    Id INT NOT NULL$cursor$\n);",
+    };
 
     public static IReadOnlyList<Snippet> All { get; } = Build();
 
@@ -25,12 +39,12 @@ public static class DefaultSnippets
             ("stf", "SELECT TOP (100) * FROM", "SELECT TOP (100) * FROM $cursor$"),
             ("scf", "SELECT COUNT(*) FROM", "SELECT COUNT(*) FROM $cursor$"),
             ("sel", "SELECT ... FROM ... WHERE ...", "SELECT $cursor$\nFROM \nWHERE ;"),
-            ("grp", "Count rows per group, largest first", "SELECT $cursor$, COUNT(*) AS [Count]\nFROM \nGROUP BY \nORDER BY [Count] DESC;"),
+            ("grp", "Count rows per group, largest first", "SELECT $column:Category$, COUNT(*) AS [Count]\nFROM $table:dbo.Orders$\nGROUP BY $column$\nORDER BY [Count] DESC;$cursor$"),
             ("page", "One page of rows with OFFSET / FETCH", "DECLARE @Page INT = 1, @PageSize INT = 50;\n\nSELECT *\nFROM $cursor$\nORDER BY 1\nOFFSET (@Page - 1) * @PageSize ROWS FETCH NEXT @PageSize ROWS ONLY;"),
             ("exists", "WHERE EXISTS (correlated subquery)", "WHERE EXISTS (SELECT 1 FROM $cursor$ AS X WHERE X. = )"),
-            ("dupes", "Find duplicate keys", "SELECT $cursor$, COUNT(*) AS Copies\nFROM \nGROUP BY \nHAVING COUNT(*) > 1\nORDER BY Copies DESC;"),
-            ("dedupe", "Delete duplicates, keeping the first of each key", "WITH Ranked AS\n(\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY $cursor$ ORDER BY ) AS Rn\n    FROM \n)\nDELETE FROM Ranked WHERE Rn > 1;"),
-            ("topn", "Top N rows per group", "WITH Ranked AS\n(\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY $cursor$ ORDER BY  DESC) AS Rn\n    FROM \n)\nSELECT * FROM Ranked WHERE Rn <= 3;"),
+            ("dupes", "Find duplicate keys", "SELECT $key:Email$, COUNT(*) AS Copies\nFROM $table:dbo.Customers$\nGROUP BY $key$\nHAVING COUNT(*) > 1\nORDER BY Copies DESC;$cursor$"),
+            ("dedupe", "Delete duplicates, keeping the first of each key", "WITH Ranked AS\n(\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY $key:Email$ ORDER BY $keep:Id$) AS Rn\n    FROM $table:dbo.Customers$\n)\nDELETE FROM Ranked WHERE Rn > 1;$cursor$"),
+            ("topn", "Top N rows per group", "WITH Ranked AS\n(\n    SELECT *, ROW_NUMBER() OVER (PARTITION BY $group:CustomerId$ ORDER BY $order:OrderDate$ DESC) AS Rn\n    FROM $table:dbo.Orders$\n)\nSELECT * FROM Ranked WHERE Rn <= $n:3$;$cursor$"),
             ("stragg", "Join values into one string per group", "SELECT , STRING_AGG(CAST($cursor$ AS NVARCHAR(MAX)), N', ') WITHIN GROUP (ORDER BY ) AS List\nFROM \nGROUP BY ;"),
             ("pivot", "PIVOT rows into columns", "SELECT *\nFROM\n(\n    SELECT RowKey, ColumnKey, Value\n    FROM $cursor$\n) AS Source\nPIVOT (SUM(Value) FOR ColumnKey IN ([A], [B], [C])) AS P;"),
             ("unpivot", "Turn columns into rows with CROSS APPLY VALUES", "SELECT T.Id, V.Name, V.Value\nFROM $cursor$ AS T\nCROSS APPLY (VALUES (N'A', T.A), (N'B', T.B)) AS V(Name, Value);"),
@@ -42,7 +56,7 @@ public static class DefaultSnippets
         Add("DML",
             ("ins", "INSERT ... VALUES", "INSERT INTO $cursor$ ()\nVALUES ();"),
             ("insel", "INSERT ... SELECT", "INSERT INTO $cursor$ ()\nSELECT \nFROM \nWHERE ;"),
-            ("upd", "UPDATE with a join", "UPDATE T\nSET T. = S.\nFROM $cursor$ AS T\nJOIN  AS S ON S. = T.\nWHERE ;"),
+            ("upd", "UPDATE with a join", "UPDATE T\nSET T.$column:Price$ = S.$column$\nFROM $target:dbo.Products$ AS T\nJOIN $source:#NewPrices$ AS S ON S.$key:ProductId$ = T.$key$\nWHERE $cursor$;"),
             ("del", "DELETE with a join", "DELETE T\nFROM $cursor$ AS T\nJOIN  AS S ON S. = T.\nWHERE ;"),
             ("delbatch", "Delete in batches to keep the log small", "DECLARE @Batch INT = 5000, @Deleted INT = 1;\nWHILE @Deleted > 0\nBEGIN\n    DELETE TOP (@Batch) FROM $cursor$\n    WHERE ;\n    SET @Deleted = @@ROWCOUNT;\nEND;"),
             ("merge", "MERGE: insert new rows, update existing ones", "MERGE INTO $cursor$ AS T\nUSING  AS S ON S.Id = T.Id\nWHEN MATCHED THEN\n    UPDATE SET T. = S.\nWHEN NOT MATCHED BY TARGET THEN\n    INSERT () VALUES ()\nOUTPUT $action, inserted.*;"),
@@ -59,7 +73,7 @@ public static class DefaultSnippets
             ("dropif", "DROP TABLE IF EXISTS", "DROP TABLE IF EXISTS $cursor$;"));
 
         Add("Temp tables and variables",
-            ("createtemp", "Drop and create a #temp table", "DROP TABLE IF EXISTS #Temp;\nCREATE TABLE #Temp\n(\n    Id INT NOT NULL$cursor$\n);"),
+            ("createtemp", "Drop and create a #temp table", "DROP TABLE IF EXISTS #$name:Temp$;\nCREATE TABLE #$name$\n(\n    Id INT NOT NULL$cursor$\n);"),
             ("selinto", "SELECT ... INTO a #temp table", "DROP TABLE IF EXISTS #Temp;\nSELECT *\nINTO #Temp\nFROM $cursor$;"),
             ("tempidx", "#temp table with a clustered index", "DROP TABLE IF EXISTS #Temp;\nCREATE TABLE #Temp\n(\n    Id INT NOT NULL$cursor$\n);\nCREATE CLUSTERED INDEX CX_Temp ON #Temp (Id);"),
             ("tablevar", "Declare a table variable", "DECLARE @Rows TABLE\n(\n    Id INT NOT NULL$cursor$\n);"),

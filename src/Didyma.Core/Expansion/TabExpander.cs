@@ -11,8 +11,11 @@ namespace Didyma.Core.Expansion;
 /// <summary>
 /// Replace [Start, Start+Length) with NewText, then select [SelectionStart, +SelectionLength) in
 /// the new text. Hint says in a few words what Tab will do, for the hint shown before it is pressed.
+/// Fields, for a snippet that has them, are where they sit in the text after the edit, and Finish
+/// is where the caret goes when the user is done with them.
 /// </summary>
-public sealed record TextEdit(int Start, int Length, string NewText, int SelectionStart, int SelectionLength = 0, string Hint = "");
+public sealed record TextEdit(int Start, int Length, string NewText, int SelectionStart, int SelectionLength = 0, string Hint = "",
+    IReadOnlyList<Snippets.SnippetField>? Fields = null, int Finish = -1);
 
 /// <summary>
 /// What Tab does when no completion list is open: a select-list <c>*</c> (or <c>alias.*</c>) at the
@@ -25,7 +28,9 @@ public static class TabExpander
     /// <summary>Lists up to this many columns stay on the star's line.</summary>
     private const int OneLineColumns = 3;
 
-    public static TextEdit? TryExpand(string text, int caret, ICatalogSource catalog, string? windowDatabase, IEnumerable<Snippets.Snippet>? snippets = null, TabOptions? options = null)
+    /// <param name="variables">Values for a snippet's $DATE$, $USER$, $SERVER$, $DB$ and the like.</param>
+    public static TextEdit? TryExpand(string text, int caret, ICatalogSource catalog, string? windowDatabase, IEnumerable<Snippets.Snippet>? snippets = null, TabOptions? options = null,
+        IReadOnlyDictionary<string, string>? variables = null)
     {
         var tokens = SqlTokenizer.Tokenize(text);
         var currentDb = ContextAnalyzer.Analyze(text, caret).UseDatabase ?? windowDatabase;
@@ -34,11 +39,11 @@ public static class TabExpander
                ?? (options.Insert ? ExpandInsert(text, tokens, caret, catalog, currentDb) : null)
                ?? (options.Insert ? ExpandUpdate(text, tokens, caret, catalog, currentDb) : null)
                ?? (options.Exec ? ExpandExec(text, tokens, caret, catalog, currentDb) : null)
-               ?? (snippets is null || !options.Snippets ? null : ExpandSnippet(text, caret, snippets));
+               ?? (snippets is null || !options.Snippets ? null : ExpandSnippet(text, caret, snippets, variables));
     }
 
     /// <summary>A snippet whose name is the word just before the caret; the body keeps the word's line indent.</summary>
-    private static TextEdit? ExpandSnippet(string text, int caret, IEnumerable<Snippets.Snippet> snippets)
+    private static TextEdit? ExpandSnippet(string text, int caret, IEnumerable<Snippets.Snippet> snippets, IReadOnlyDictionary<string, string>? variables)
     {
         static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
         if (caret < text.Length && IsWordChar(text[caret])) return null;
@@ -50,9 +55,13 @@ public static class TabExpander
         var snippet = snippets.FirstOrDefault(s => string.Equals(s.Name, word, StringComparison.OrdinalIgnoreCase));
         if (snippet is null) return null;
 
-        var (body, cursor) = snippet.Render(LineIndent(text, start), NewLine(text));
+        var rendered = snippet.RenderFields(LineIndent(text, start), NewLine(text), variables);
         var hint = string.IsNullOrEmpty(snippet.Description) ? $"snippet {snippet.Name}" : snippet.Description;
-        return new TextEdit(start, caret - start, body, start + cursor, 0, hint);
+        // With fields, Tab first selects the first of them; the caret reaches $cursor$ at the end.
+        var fields = rendered.Fields.Select(f => f with { Start = start + f.Start }).ToList();
+        return fields.Count == 0
+            ? new TextEdit(start, caret - start, rendered.Text, start + rendered.Cursor, 0, hint)
+            : new TextEdit(start, caret - start, rendered.Text, fields[0].Start, fields[0].Length, hint, fields, start + rendered.Cursor);
     }
 
     /// <summary>The line indent and line ending a snippet inserted at <paramref name="position"/> should use.</summary>
