@@ -2,7 +2,7 @@
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
     <!-- Id must never change after the first release; Version must increase for every build handed out. -->
-    <Identity Id="Didyma.c151ff0d-c9f3-4373-b254-b890153343cf" Version="0.12.0" Language="en-US" Publisher="Didyma contributors" />
+    <Identity Id="Didyma.c151ff0d-c9f3-4373-b254-b890153343cf" Version="1.0.0" Language="en-US" Publisher="Didyma contributors" />
     <DisplayName>Didyma</DisplayName>
     <Description xml:space="preserve">Fast, open-source SQL completion for SSMS 22: databases, linked servers, tables, columns and whole JOIN clauses, matched by initials (WWIS finds WideWorldImportersSales), with upper-case AS aliases.</Description>
     <Icon>didyma-90.png</Icon>
