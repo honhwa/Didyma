@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- netstandard2.0 so the same assembly loads inside SSMS (.NET Framework 4.8) and in tests. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <RootNamespace>Didyma.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Didyma.Core.Tests" />
+  </ItemGroup>
+</Project>

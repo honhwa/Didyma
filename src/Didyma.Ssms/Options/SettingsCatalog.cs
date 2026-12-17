@@ -1,0 +1,108 @@
+using System.Collections.Generic;
+using Didyma.Core.Settings;
+
+namespace Didyma.Ssms.Options;
+
+internal enum SettingKind
+{
+    Toggle,
+    Number,
+
+    /// <summary>One of a few named values, shown as segmented buttons.</summary>
+    Choice,
+
+    /// <summary>A line of text, shown full width under the label.</summary>
+    Text,
+}
+
+/// <summary>
+/// One row of the settings window. <paramref name="Parent"/> is the switch it depends on, or
+/// "!Name" when it only applies while that switch is off; the row greys out otherwise.
+/// </summary>
+/// <param name="Choices">For a choice: each value's name and the words shown for it.</param>
+internal sealed record SettingItem(string Property, string Label, string? Note = null, string? Parent = null,
+    SettingKind Kind = SettingKind.Toggle, string? Unit = null, IReadOnlyList<(string Value, string Label)>? Choices = null);
+
+/// <param name="Icon">A 16×16 stroke path drawn in the navigation.</param>
+internal sealed record SettingSection(string Title, string Summary, string Icon, IReadOnlyList<SettingItem> Items);
+
+/// <summary>Every setting the window shows, by section. Adding a setting is one line here plus its property in DidymaSettings.</summary>
+internal static class SettingsCatalog
+{
+    public static IReadOnlyList<SettingSection> Sections { get; } = new[]
+    {
+        new SettingSection("Completion", "The list Didyma opens as you type, and what it offers.",
+            "M2.5 4.5h11 M2.5 8h11 M2.5 11.5h7", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.Completion), "Didyma completion list", "Off: SSMS's own IntelliSense list opens instead."),
+                new SettingItem(nameof(DidymaSettings.OpenOnSpace), "Open after FROM, JOIN, USE, INTO and UPDATE", "A space after these words opens the list.", nameof(DidymaSettings.Completion)),
+                new SettingItem(nameof(DidymaSettings.LineStartSnippets), "Snippets and keywords at the start of a line", "Ctrl+Space offers them anywhere either way.", nameof(DidymaSettings.Completion)),
+                new SettingItem(nameof(DidymaSettings.LinkedServers), "Linked servers and their databases", null, nameof(DidymaSettings.Completion)),
+                new SettingItem(nameof(DidymaSettings.DotAfterContainer), "Dot after a database, schema or linked server", "Picking one writes its dot and lists what is inside. Off: only the name.", nameof(DidymaSettings.Completion)),
+                new SettingItem(nameof(DidymaSettings.ListZoom), "List size", "Ctrl+wheel over the list changes it too.", "!" + nameof(DidymaSettings.ListFollowsZoom), SettingKind.Number, "%"),
+                new SettingItem(nameof(DidymaSettings.ListFollowsZoom), "Follow the editor's zoom instead", "The list grows and shrinks with the text."),
+            }),
+        new SettingSection("Aliases and joins", "How picked tables, columns and joins are written.",
+            "M2.5 5.5h4v5h-4z M9.5 5.5h4v5h-4z M6.5 8h3", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.AutoAlias), "Give picked tables an alias", "dbo.SalesOrderDetail AS SOD"),
+                new SettingItem(nameof(DidymaSettings.UpperCaseAlias), "Upper-case aliases", "SOD rather than sod.", nameof(DidymaSettings.AutoAlias)),
+                new SettingItem(nameof(DidymaSettings.AliasWithAs), "Write AS before the alias", "dbo.Orders AS O rather than dbo.Orders O.", nameof(DidymaSettings.AutoAlias)),
+                new SettingItem(nameof(DidymaSettings.QualifyColumns), "Alias before column names", "O.OrderDate. With several tables in the query the alias is always written."),
+                new SettingItem(nameof(DidymaSettings.JoinsByNaming), "Joins from column names too", "<Table>Id and same-name columns when the database declares no foreign key."),
+                new SettingItem(nameof(DidymaSettings.AddNoLock), "Add WITH (NOLOCK) to tables picked in a SELECT", "Never on the target of INSERT, UPDATE, DELETE or MERGE, nor on a linked server, where SQL Server rejects it."),
+            }),
+        new SettingSection("Tab and snippets", "What Tab writes for you, and the hints that say so.",
+            "M2.5 4v8 M5 8h8.5 M10.5 5l3 3-3 3", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.TabStar), "SELECT * : Tab writes the column list"),
+                new SettingItem(nameof(DidymaSettings.TabInsert), "INSERT INTO or UPDATE table : Tab writes the statement", "INSERT gets a typed VALUES template; UPDATE a SET line per column and an open WHERE."),
+                new SettingItem(nameof(DidymaSettings.TabSnippets), "Snippet name : Tab writes the snippet"),
+                new SettingItem(nameof(DidymaSettings.TabExec), "EXEC procedure : Tab writes its parameters", "One named argument per line, with its type."),
+                new SettingItem(nameof(DidymaSettings.TabHint), "Hint at the caret when Tab can expand", "\"Tab ⇥ write the 12 columns\""),
+                new SettingItem(nameof(DidymaSettings.SignatureHelp), "Function parameters above the line", "DATEADD(datepart, number, date) with the argument being typed in bold."),
+            }),
+        new SettingSection("Editor", "What the query window shows while you read and move around.",
+            "M3 3.5h10 M3 6.5h6 M3 9.5h10 M3 12.5h4", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.HighlightOccurrences), "Highlight every use of the name at the caret", "Aliases, columns, tables and @variables, within the batch."),
+                new SettingItem(nameof(DidymaSettings.HighlightPairs), "Highlight the partner of BEGIN, END and CASE", "Shift+F12 or Ctrl+] jumps to it."),
+                new SettingItem(nameof(DidymaSettings.HoverInfo), "Show what a name is on mouse hover", "A table's columns, a column's type, a function's signature, a variable's type."),
+                new SettingItem(nameof(DidymaSettings.NamedRegions), "Fold --region … --endregion blocks", "A folded block shows the region's name."),
+            }),
+        new SettingSection("Catalog", "How Didyma reads your servers' tables and columns.",
+            "M3 4c0-1 2.2-1.8 5-1.8s5 .8 5 1.8v8c0 1-2.2 1.8-5 1.8s-5-.8-5-1.8z M3 4c0 1 2.2 1.8 5 1.8s5-.8 5-1.8 M3 8c0 1 2.2 1.8 5 1.8s5-.8 5-1.8", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.PrefetchDatabases), "Read every database in the background", "Off: a database is read the first time completion needs it."),
+                new SettingItem(nameof(DidymaSettings.DiskCache), "Keep catalogs on disk between sessions", "The list opens at once after a restart. Stored in %LOCALAPPDATA%\\Didyma\\catalog."),
+            }),
+        new SettingSection("History and Pocket", "Your query history and the clipboard behind Ctrl+Shift+V.",
+            "M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M8 5v3.2l2 1.3", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.RecordHistory), "Record every query you run", "Ctrl+Alt+H opens the history."),
+                new SettingItem(nameof(DidymaSettings.HistoryDays), "Keep history for", "Applies after SSMS restarts.", nameof(DidymaSettings.RecordHistory), SettingKind.Number, "days"),
+                new SettingItem(nameof(DidymaSettings.WatchClipboard), "Keep what you copy for the Pocket", "In memory only, never written to disk."),
+            }),
+        new SettingSection("Safety", "Second thoughts before risky runs, and where you are connected.",
+            "M8 2.2l5 1.8v4c0 3-2.2 5.2-5 6-2.8-.8-5-3-5-6v-4z M6 8l1.5 1.5L10.5 6.5", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.WarnDangerousStatements), "Ask before DELETE or UPDATE without WHERE, DROP or TRUNCATE",
+                    "-- nowarn on a statement's first line skips it; -- nowarn on a line of its own skips everything up to -- endwarn."),
+                new SettingItem(nameof(DidymaSettings.WarnOnlyInProduction), "Only on Production servers", null, nameof(DidymaSettings.WarnDangerousStatements)),
+                new SettingItem(nameof(DidymaSettings.EnvironmentBar), "Environment bar above each query window", "Production red, Test amber, Development green, Sandbox blue."),
+                new SettingItem(nameof(DidymaSettings.Environments), "Environments",
+                    "pattern=Environment, separated by ;  A pattern is a server name or server/database; * is any text, ? one character. The first rule that matches wins.",
+                    Kind: SettingKind.Text),
+                new SettingItem(nameof(DidymaSettings.OpenTransactionNotice), "Say when a run leaves transactions open", "Asked on a short connection of Didyma's own after each run; needs VIEW SERVER STATE."),
+                new SettingItem(nameof(DidymaSettings.LongRunNotice), "Notify when a long run ends while SSMS is in the background", "Flashes SSMS in the taskbar and shows how long it took and whether it succeeded."),
+                new SettingItem(nameof(DidymaSettings.LongRunSeconds), "Long means at least", null, nameof(DidymaSettings.LongRunNotice), SettingKind.Number, "seconds"),
+            }),
+        new SettingSection("Results grid", "The bar of totals under each grid.",
+            "M2.5 3.5h11v9h-11z M2.5 7h11 M6.5 3.5v9", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.AggregatesBar), "Show the SUM, AVG, COUNT bar", "Always: under every results grid; with nothing selected it says what to select.",
+                    Kind: SettingKind.Choice, Choices: new[] { ("Always", "Always"), ("MultipleCells", "With several cells"), ("Never", "Never") }),
+                new SettingItem(nameof(DidymaSettings.AggregatesDecimals), "Most decimals shown", "Trailing zeros are dropped; halves round away from zero, as ROUND does.", Kind: SettingKind.Number, Unit: "decimals"),
+            }),
+    };
+}

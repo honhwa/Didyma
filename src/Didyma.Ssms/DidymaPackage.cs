@@ -1,0 +1,129 @@
+using System;
+using System.ComponentModel.Design;
+using System.Runtime.InteropServices;
+using System.Threading;
+using EnvDTE;
+using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
+using Didyma.Ssms.Catalog;
+using Didyma.Ssms.History;
+using Task = System.Threading.Tasks.Task;
+
+namespace Didyma.Ssms;
+
+/// <summary>
+/// Hosts the menu commands, the Query History window and the history recorder. Completion
+/// itself is a set of MEF parts (see Completion/) that SSMS composes on its own.
+/// </summary>
+[PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
+[InstalledProductRegistration(PackageIds.DisplayName, PackageIds.Description, BuildInfo.Version)]
+// Increase the version whenever the .vsct changes, or SSMS may keep the cached menus.
+[ProvideMenuResource("Menus.ctmenu", 10)]
+// Lets SSMS find Didyma.Core.dll next to this assembly when MEF loads the completion parts.
+[ProvideBindingPath]
+// Loads in the background at startup so the history records from the first query on.
+[ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
+// Docks beside the Output window, so the query window keeps being the active document.
+[ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindOutput)]
+// Tools > Options > Didyma > General; the page keeps its settings in its own file (see UserSettings).
+[ProvideOptionPage(typeof(Options.OptionsPage), PackageIds.DisplayName, "General", 0, 0, false)]
+[Guid(PackageIds.PackageGuidString)]
+public sealed class DidymaPackage : AsyncPackage
+{
+    protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+
+        Register("results grid", () => ResultsGrid.ResultsGridIntegration.Start(this));
+
+        // Before the history recorder: both listen to Query.Execute, and a cancelled run must not be recorded.
+        Register("execution warnings", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Safety.ExecutionGuard.Start(dte);
+        });
+
+        Register("history recorder", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) HistoryRecorder.Start(dte);
+        });
+
+        if (await GetServiceAsync(typeof(IMenuCommandService)) is not OleMenuCommandService commands)
+        {
+            Log.Error("The menu command service is not available; Didyma commands are off.");
+            return;
+        }
+
+        Register("Reload Catalog", () => commands.AddCommand(new MenuCommand((_, _) =>
+        {
+            CatalogStore.Clear();
+            Log.Info("Catalog cleared; it reloads on the next completion.");
+        }, new CommandID(PackageIds.CommandSet, PackageIds.RefreshCatalogCommandId))));
+
+        Register("Open Snippets Folder", () => commands.AddCommand(new MenuCommand((_, _) => Register("open snippets folder", () =>
+        {
+            SnippetStore.EnsureFolder();
+            System.Diagnostics.Process.Start("explorer.exe", "\"" + SnippetStore.Folder + "\"");
+        }), new CommandID(PackageIds.CommandSet, PackageIds.OpenSnippetsCommandId))));
+
+        Register("Settings", () => commands.AddCommand(new MenuCommand((_, _) => Options.SettingsWindow.ShowSingle(),
+            new CommandID(PackageIds.CommandSet, PackageIds.OptionsCommandId))));
+
+        Register("Unwrap sp_executesql", () => commands.AddCommand(new MenuCommand((_, _) => Refactoring.UnwrapCommand.Run(),
+            new CommandID(PackageIds.CommandSet, PackageIds.UnwrapExecuteSqlCommandId))));
+
+        Register("clipboard watcher", Pocket.ClipboardRing.Start);
+
+        Register("Pocket", () => commands.AddCommand(new MenuCommand((_, _) =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (Pocket.EditorTracker.LastFocused is { } view) Pocket.PocketWindow.Toggle(view);
+            else Log.Info("Open a query window first; the Pocket inserts at its caret.");
+        }, new CommandID(PackageIds.CommandSet, PackageIds.PocketCommandId))));
+
+        Register("Query History", () => commands.AddCommand(new MenuCommand((_, _) =>
+            _ = JoinableTaskFactory.RunAsync(async () =>
+            {
+                try
+                {
+                    await ShowToolWindowAsync(typeof(QueryHistoryWindow), 0, true, DisposalToken);
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("The Query History window could not be opened.", ex);
+                }
+            }), new CommandID(PackageIds.CommandSet, PackageIds.QueryHistoryCommandId))));
+
+        Register("closed tab recorder", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) ClosedTabRecorder.Start(dte);
+        });
+
+        Register("Reopen Closed Tab", () => commands.AddCommand(new MenuCommand((_, _) => ClosedTabRecorder.Reopen(),
+            new CommandID(PackageIds.CommandSet, PackageIds.ReopenClosedTabCommandId))));
+
+        Register("Recently Closed", () => commands.AddCommand(new MenuCommand((_, _) => ClosedTabsWindow.ShowList(),
+            new CommandID(PackageIds.CommandSet, PackageIds.RecentlyClosedCommandId))));
+
+        Register("run watcher", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Execution.RunWatcher.Start(dte);
+        });
+    }
+
+    /// <summary>Each feature starts on its own, so one failure does not take the others down.</summary>
+    private static void Register(string feature, Action register)
+    {
+        try
+        {
+            register();
+        }
+        catch (Exception ex)
+        {
+            Log.Error($"{feature} failed.", ex);
+        }
+    }
+}

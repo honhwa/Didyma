@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The setup program: one small .exe with the VSIX inside. .NET Framework 4.8 because every
+       machine that can run SSMS 22 already has it, so the installer needs nothing installed first. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>Didyma.Installer</RootNamespace>
+    <AssemblyName>Didyma-Setup</AssemblyName>
+    <ApplicationIcon>..\..\assets\didyma.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- 64-bit on 64-bit Windows, so Program Files is the 64-bit folder SSMS 22 lives in. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <Product>Didyma</Product>
+    <Company>Didyma contributors</Company>
+    <Description>Didyma setup for SQL Server Management Studio 22</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.IO.Compression" />
+    <!-- Built first, so the VSIX below exists; nothing of it is referenced in code. -->
+    <ProjectReference Include="..\Didyma.Ssms\Didyma.Ssms.csproj" ReferenceOutputAssembly="false" />
+    <EmbeddedResource Include="..\Didyma.Ssms\bin\$(Configuration)\net48\Didyma.Ssms.vsix" LogicalName="Didyma.vsix" Link="Didyma.vsix" />
+    <Resource Include="..\..\assets\installer-hero.jpg" Link="hero.jpg" />
+    <Resource Include="..\..\assets\fonts\Manrope-*.ttf" Link="Fonts\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

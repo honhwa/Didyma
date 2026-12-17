@@ -1,0 +1,59 @@
+using System;
+
+namespace Didyma.Ssms;
+
+internal static class PackageIds
+{
+    public const string DisplayName = "Didyma";
+    public const string Description = "Fast, open-source SQL completion for SSMS 22.";
+
+    public const string PackageGuidString = "1eb4228d-cee6-4c7f-9684-6948d5d0afa3";
+    public const string CommandSetGuidString = "2e6ce6b6-8a40-4aac-9166-4d37486ca5ba";
+    public const string OutputPaneGuidString = "7397b514-b26b-4f20-991b-a3580f726a86";
+
+    public static readonly Guid CommandSet = new(CommandSetGuidString);
+
+    /// <summary>Command ids; must match DidymaPackage.vsct.</summary>
+    public const int RefreshCatalogCommandId = 0x0100;
+    public const int OpenSnippetsCommandId = 0x0101;
+    public const int QueryHistoryCommandId = 0x0102;
+    public const int PocketCommandId = 0x0103;
+    public const int OptionsCommandId = 0x0104;
+    public const int UnwrapExecuteSqlCommandId = 0x0105;
+
+    /// <summary>Results grid right-click > Didyma > Copy as.</summary>
+    public const int CopyAsCsvCommandId = 0x0200;
+    public const int CopyAsTsvCommandId = 0x0201;
+    public const int CopyAsJsonCommandId = 0x0202;
+    public const int CopyAsMarkdownCommandId = 0x0203;
+    public const int CopyAsInListCommandId = 0x0204;
+    public const int CopyAsInsertsCommandId = 0x0205;
+    public const int CopyAsTempTableCommandId = 0x0206;
+
+    /// <summary>Results grid right-click > Didyma > Find in Results; Ctrl+F on a grid runs it too.</summary>
+    public const int FindInGridCommandId = 0x0207;
+    public const int CopyAsXmlCommandId = 0x0208;
+    public const int CopyAsHtmlCommandId = 0x0209;
+    public const int CopyColumnNamesCommandId = 0x020A;
+    public const int CopyColumnNamesAndTypesCommandId = 0x020B;
+    public const int SaveSelectionAsCommandId = 0x020C;
+    public const int CopyAsUpdatesCommandId = 0x020D;
+    public const int CopyAsWhereInCommandId = 0x020E;
+    public const int CopyAsWhereRowsCommandId = 0x020F;
+    public const int ScriptInsertsToWindowCommandId = 0x0210;
+    public const int ScriptTempTableToWindowCommandId = 0x0211;
+    public const int ScriptUpdatesToWindowCommandId = 0x0212;
+    public const int ScriptWhereInToWindowCommandId = 0x0213;
+    public const int ScriptWhereRowsToWindowCommandId = 0x0214;
+    public const int ViewCellCommandId = 0x0215;
+    /// <summary>Didyma > Reopen Closed Tab (Alt+Z) and Recently Closed.</summary>
+    public const int ReopenClosedTabCommandId = 0x0300;
+    public const int RecentlyClosedCommandId = 0x0301;
+    /// <summary>Didyma > Navigate; handled by the SQL editor's own command filter (Editor/EditorCommandFilter).</summary>
+    public const int JumpToMatchingKeywordCommandId = 0x0400;
+    public const int SelectStatementCommandId = 0x0401;
+    public const int PreviousStatementCommandId = 0x0402;
+    public const int NextStatementCommandId = 0x0403;
+    public const int ExecuteStatementCommandId = 0x0404;
+    public const int RenameCommandId = 0x0405;
+}

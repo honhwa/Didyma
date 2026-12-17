@@ -1,0 +1,383 @@
+<?xml version="1.0" encoding="utf-8"?>
+<CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+  <Extern href="stdidcmd.h" />
+  <Extern href="vsshlids.h" />
+
+  <Commands package="guidDidymaPackage">
+    <Menus>
+      <!-- A menu in the main menu bar. Newer shells may move third-party menus under Extensions;
+           View > Toolbars > Customize can move it back beside Tools. -->
+      <Menu guid="guidDidymaCommandSet" id="DidymaMenu" priority="0x0700" type="Menu">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_MM_TOOLSADDINS" />
+        <Strings>
+          <ButtonText>Didyma</ButtonText>
+          <CommandName>Didyma</CommandName>
+        </Strings>
+      </Menu>
+      <!-- Results grid right-click > Didyma > Copy as. -->
+      <Menu guid="guidDidymaCommandSet" id="GridDidymaMenu" priority="0x0100" type="Menu">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaGroup" />
+        <Strings>
+          <ButtonText>Didyma</ButtonText>
+        </Strings>
+      </Menu>
+      <Menu guid="guidDidymaCommandSet" id="GridCopyAsMenu" priority="0x0100" type="Menu">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" />
+        <Strings>
+          <ButtonText>Copy as</ButtonText>
+        </Strings>
+      </Menu>
+      <Menu guid="guidDidymaCommandSet" id="GridScriptMenu" priority="0x0200" type="Menu">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" />
+        <Strings>
+          <ButtonText>Script to New Window</ButtonText>
+        </Strings>
+      </Menu>
+    </Menus>
+
+    <Groups>
+      <Group guid="guidDidymaCommandSet" id="DidymaEditGroup" priority="0x0100">
+        <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaSetupGroup" priority="0x0200">
+        <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
+      </Group>
+      <!-- Last in SSMS's own results grid context menu (DisplaySqlResultsTabControl shows menu 0x70). -->
+      <Group guid="guidDidymaCommandSet" id="GridDidymaGroup" priority="0x0F00">
+        <Parent guid="guidSQLEditorGroup" id="IDM_SQLWB_GRID_CONTEXT" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" priority="0x0100">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenu" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="GridCopyAsGroup" priority="0x0100">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsMenu" />
+      </Group>
+      <!-- Results grid right-click > Didyma: Find and the cell viewer, above Copy as. -->
+      <Group guid="guidDidymaCommandSet" id="GridDidymaToolsGroup" priority="0x0050">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenu" />
+      </Group>
+      <!-- Copy as: data formats, then column names, then SQL scripts, with separators between. -->
+      <Group guid="guidDidymaCommandSet" id="GridCopyAsNamesGroup" priority="0x0200">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsMenu" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" priority="0x0300">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsMenu" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="GridScriptGroup" priority="0x0100">
+        <Parent guid="guidDidymaCommandSet" id="GridScriptMenu" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaNavigateGroup" priority="0x0150">
+        <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
+      </Group>
+    </Groups>
+
+    <Buttons>
+      <Button guid="guidDidymaCommandSet" id="PocketCommand" priority="0x0150" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Pocket: Clipboard, Library, History</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="UnwrapExecuteSqlCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Unwrap sp_executesql</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="QueryHistoryCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Query History</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="OpenSnippetsCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaSetupGroup" />
+        <Strings>
+          <ButtonText>Open Snippets Folder</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="RefreshCatalogCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaSetupGroup" />
+        <Strings>
+          <ButtonText>Reload Catalog</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="OptionsCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaSetupGroup" />
+        <Strings>
+          <ButtonText>Settings...</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsCsvCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsGroup" />
+        <Strings>
+          <ButtonText>CSV</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsTsvCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsGroup" />
+        <Strings>
+          <ButtonText>TSV for Excel</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsJsonCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsGroup" />
+        <Strings>
+          <ButtonText>JSON</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsMarkdownCommand" priority="0x0400" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsGroup" />
+        <Strings>
+          <ButtonText>Markdown</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsInListCommand" priority="0x0500" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
+        <Strings>
+          <ButtonText>IN (...) List</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsInsertsCommand" priority="0x0600" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
+        <Strings>
+          <ButtonText>INSERT Statements</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsTempTableCommand" priority="0x0700" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
+        <Strings>
+          <ButtonText>#temp Script</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="FindInGridCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaToolsGroup" />
+        <Strings>
+          <ButtonText>Find in Results... (Ctrl+F)</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsXmlCommand" priority="0x0350" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsGroup" />
+        <Strings>
+          <ButtonText>XML</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsHtmlCommand" priority="0x0380" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsGroup" />
+        <Strings>
+          <ButtonText>HTML Table</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyColumnNamesCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsNamesGroup" />
+        <Strings>
+          <ButtonText>Column Names</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyColumnNamesAndTypesCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsNamesGroup" />
+        <Strings>
+          <ButtonText>Column Names and Types</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="SaveSelectionAsCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" />
+        <Strings>
+          <ButtonText>Save Selection As...</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsWhereInCommand" priority="0x0540" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
+        <Strings>
+          <ButtonText>WHERE First Column IN (...)</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsWhereRowsCommand" priority="0x0580" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
+        <Strings>
+          <ButtonText>WHERE (... AND ...) OR ... per Row</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CopyAsUpdatesCommand" priority="0x0650" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
+        <Strings>
+          <ButtonText>UPDATE Statements (First Column as Key)</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ScriptWhereInToWindowCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridScriptGroup" />
+        <Strings>
+          <ButtonText>WHERE First Column IN (...)</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ScriptWhereRowsToWindowCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridScriptGroup" />
+        <Strings>
+          <ButtonText>WHERE (... AND ...) OR ... per Row</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ScriptInsertsToWindowCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridScriptGroup" />
+        <Strings>
+          <ButtonText>INSERT Statements</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ScriptUpdatesToWindowCommand" priority="0x0400" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridScriptGroup" />
+        <Strings>
+          <ButtonText>UPDATE Statements (First Column as Key)</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ScriptTempTableToWindowCommand" priority="0x0500" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridScriptGroup" />
+        <Strings>
+          <ButtonText>#temp Script</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ViewCellCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaToolsGroup" />
+        <Strings>
+          <ButtonText>View Cell Value...</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ReopenClosedTabCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Reopen Closed Tab</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="RecentlyClosedCommand" priority="0x0310" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Recently Closed...</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ExecuteStatementCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Execute Current Statement</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="SelectStatementCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Select Current Statement</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="PreviousStatementCommand" priority="0x0300" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Previous Statement</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="NextStatementCommand" priority="0x0400" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Next Statement</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="JumpToMatchingKeywordCommand" priority="0x0500" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Jump to Matching Keyword</ButtonText>
+        </Strings>
+      </Button>
+      <!-- F2 reaches it through View.EditLabel (Editor/EditorCommandFilter), so it needs no key binding of its own. -->
+      <Button guid="guidDidymaCommandSet" id="RenameCommand" priority="0x0600" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Rename Alias or Variable (F2)</ButtonText>
+        </Strings>
+      </Button>
+    </Buttons>
+  </Commands>
+
+  <!-- SSMS's own Format Document (its SQL Formatter), shown in our menu as well. -->
+  <CommandPlacements>
+    <CommandPlacement guid="guidStd2K" id="cmdFormatDocument" priority="0x0100">
+      <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+    </CommandPlacement>
+  </CommandPlacements>
+
+  <KeyBindings>
+    <KeyBinding guid="guidStd2K" id="cmdFormatDocument" editor="guidVSStd97" key1="K" mod1="Control" key2="D" mod2="Control" />
+    <KeyBinding guid="guidDidymaCommandSet" id="QueryHistoryCommand" editor="guidVSStd97" key1="H" mod1="Control Alt" />
+    <KeyBinding guid="guidDidymaCommandSet" id="PocketCommand" editor="guidVSStd97" key1="V" mod1="Control Shift" />
+    <KeyBinding guid="guidDidymaCommandSet" id="ReopenClosedTabCommand" editor="guidVSStd97" key1="Z" mod1="Alt" />
+    <!-- Editor commands in SSMS's "SQL Query Editor" scope, which outranks the Global bindings of the same
+         keys (View.ResourceView, Project.AddExistingItem). Shift+F12 stays Global: free in SSMS itself,
+         and it never shadows an editor-scope binding another add-in may have. Edit.GotoBrace (Ctrl+])
+         also jumps between BEGIN and END. -->
+    <KeyBinding guid="guidDidymaCommandSet" id="ExecuteStatementCommand" editor="guidSqlQueryEditor" key1="E" mod1="Control Shift" />
+    <KeyBinding guid="guidDidymaCommandSet" id="SelectStatementCommand" editor="guidSqlQueryEditor" key1="A" mod1="Alt Shift" />
+    <KeyBinding guid="guidDidymaCommandSet" id="PreviousStatementCommand" editor="guidSqlQueryEditor" key1="VK_PRIOR" mod1="Alt Shift" />
+    <KeyBinding guid="guidDidymaCommandSet" id="NextStatementCommand" editor="guidSqlQueryEditor" key1="VK_NEXT" mod1="Alt Shift" />
+    <KeyBinding guid="guidDidymaCommandSet" id="JumpToMatchingKeywordCommand" editor="guidVSStd97" key1="VK_F12" mod1="Shift" />
+  </KeyBindings>
+
+  <Symbols>
+    <GuidSymbol name="guidDidymaPackage" value="{1eb4228d-cee6-4c7f-9684-6948d5d0afa3}" />
+    <GuidSymbol name="guidDidymaCommandSet" value="{2e6ce6b6-8a40-4aac-9166-4d37486ca5ba}">
+      <IDSymbol name="DidymaMenu" value="0x1000" />
+      <IDSymbol name="DidymaEditGroup" value="0x1010" />
+      <IDSymbol name="DidymaSetupGroup" value="0x1020" />
+      <IDSymbol name="RefreshCatalogCommand" value="0x0100" />
+      <IDSymbol name="OpenSnippetsCommand" value="0x0101" />
+      <IDSymbol name="QueryHistoryCommand" value="0x0102" />
+      <IDSymbol name="PocketCommand" value="0x0103" />
+      <IDSymbol name="OptionsCommand" value="0x0104" />
+      <IDSymbol name="UnwrapExecuteSqlCommand" value="0x0105" />
+      <IDSymbol name="GridDidymaGroup" value="0x1100" />
+      <IDSymbol name="GridDidymaMenu" value="0x1110" />
+      <IDSymbol name="GridDidymaMenuGroup" value="0x1120" />
+      <IDSymbol name="GridCopyAsMenu" value="0x1130" />
+      <IDSymbol name="GridCopyAsGroup" value="0x1140" />
+      <IDSymbol name="CopyAsCsvCommand" value="0x0200" />
+      <IDSymbol name="CopyAsTsvCommand" value="0x0201" />
+      <IDSymbol name="CopyAsJsonCommand" value="0x0202" />
+      <IDSymbol name="CopyAsMarkdownCommand" value="0x0203" />
+      <IDSymbol name="CopyAsInListCommand" value="0x0204" />
+      <IDSymbol name="CopyAsInsertsCommand" value="0x0205" />
+      <IDSymbol name="CopyAsTempTableCommand" value="0x0206" />
+      <IDSymbol name="FindInGridCommand" value="0x0207" />
+      <IDSymbol name="GridDidymaToolsGroup" value="0x02F0" />
+      <IDSymbol name="CopyAsXmlCommand" value="0x0208" />
+      <IDSymbol name="CopyAsHtmlCommand" value="0x0209" />
+      <IDSymbol name="CopyColumnNamesCommand" value="0x020A" />
+      <IDSymbol name="CopyColumnNamesAndTypesCommand" value="0x020B" />
+      <IDSymbol name="SaveSelectionAsCommand" value="0x020C" />
+      <IDSymbol name="GridCopyAsNamesGroup" value="0x02F1" />
+      <IDSymbol name="GridCopyAsScriptGroup" value="0x02F2" />
+      <IDSymbol name="CopyAsUpdatesCommand" value="0x020D" />
+      <IDSymbol name="CopyAsWhereInCommand" value="0x020E" />
+      <IDSymbol name="CopyAsWhereRowsCommand" value="0x020F" />
+      <IDSymbol name="ScriptInsertsToWindowCommand" value="0x0210" />
+      <IDSymbol name="ScriptTempTableToWindowCommand" value="0x0211" />
+      <IDSymbol name="ScriptUpdatesToWindowCommand" value="0x0212" />
+      <IDSymbol name="ScriptWhereInToWindowCommand" value="0x0213" />
+      <IDSymbol name="ScriptWhereRowsToWindowCommand" value="0x0214" />
+      <IDSymbol name="GridScriptMenu" value="0x02F3" />
+      <IDSymbol name="GridScriptGroup" value="0x02F4" />
+      <IDSymbol name="ViewCellCommand" value="0x0215" />
+      <IDSymbol name="ReopenClosedTabCommand" value="0x0300" />
+      <IDSymbol name="RecentlyClosedCommand" value="0x0301" />
+      <IDSymbol name="JumpToMatchingKeywordCommand" value="0x0400" />
+      <IDSymbol name="SelectStatementCommand" value="0x0401" />
+      <IDSymbol name="PreviousStatementCommand" value="0x0402" />
+      <IDSymbol name="NextStatementCommand" value="0x0403" />
+      <IDSymbol name="ExecuteStatementCommand" value="0x0404" />
+      <IDSymbol name="RenameCommand" value="0x0405" />
+      <IDSymbol name="DidymaNavigateGroup" value="0x04F0" />
+    </GuidSymbol>
+    <!-- SSMS's SQL Query Editor (SQLEditors.pkgdef, Editors\{B5A506EB-…}): the key binding scope of query windows. -->
+    <GuidSymbol name="guidSqlQueryEditor" value="{B5A506EB-11BE-4782-9A18-21265C2CA0B4}" />
+    <!-- SSMS's SQL editor menus (SQLEditors.dll): 0x70 is the results grid's right-click menu. -->
+    <GuidSymbol name="guidSQLEditorGroup" value="{33F13AC3-80BB-4ecb-85BC-225435603A5E}">
+      <IDSymbol name="IDM_SQLWB_GRID_CONTEXT" value="0x0070" />
+    </GuidSymbol>
+    <!-- VSConstants.VSStd2K and VSStd2KCmdID.FORMATDOCUMENT (Edit.FormatDocument). -->
+    <GuidSymbol name="guidStd2K" value="{1496A755-94DE-11D0-8C3F-00C04FC2AAE2}">
+      <IDSymbol name="cmdFormatDocument" value="143" />
+    </GuidSymbol>
+  </Symbols>
+</CommandTable>

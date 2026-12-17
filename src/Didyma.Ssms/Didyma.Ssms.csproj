@@ -1,0 +1,96 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- In-process VSIX for SQL Server Management Studio 22: a .NET Framework 4.8 process on the
+       Visual Studio 2026 shell, so this assembly must target net48. All logic lives in
+       Didyma.Core (netstandard2.0); this project only connects it to the SSMS editor. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <RootNamespace>Didyma.Ssms</RootNamespace>
+    <AssemblyName>Didyma.Ssms</AssemblyName>
+    <UseWPF>true</UseWPF>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\source.extension.vsixmanifest')), '&lt;Identity\b[^&gt;]*\bVersion="([^"]+)"').Groups[1].Value)</Version>
+
+    <!-- "dotnet build" packages the VSIX without the Visual Studio extension workload. -->
+    <VSSDKBuildToolsAutoSetup>true</VSSDKBuildToolsAutoSetup>
+    <GeneratePkgDefFile>true</GeneratePkgDefFile>
+    <UseCodebase>true</UseCodebase>
+    <CreateVsixContainer>true</CreateVsixContainer>
+    <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
+    <IncludeDebugSymbolsInVSIXContainer>true</IncludeDebugSymbolsInVSIXContainer>
+    <IncludeCopyLocalReferencesInVSIXContainer>true</IncludeCopyLocalReferencesInVSIXContainer>
+    <!-- DeployExtension targets the Visual Studio experimental hive, which SSMS does not have. -->
+    <DeployExtension>false</DeployExtension>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Compile-time only: SSMS supplies the Visual Studio assemblies at runtime. -->
+    <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
+    <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.5.40034" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.ComponentModel.Composition" />
+    <Reference Include="System.Design" />
+    <!-- The results grid is WinForms; the bar under it is WPF in an ElementHost. -->
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="WindowsFormsIntegration" />
+    <ProjectReference Include="..\Didyma.Core\Didyma.Core.csproj" />
+  </ItemGroup>
+
+  <!-- SSMS's own assemblies, compile-time only (Private=false): the host's copies load at runtime.
+       They are Microsoft binaries: never ship them or commit them.
+       Override the location with -p:SsmsIdeDir="<path to Common7\IDE>". -->
+  <PropertyGroup>
+    <_SsmsProgramFiles>$([System.Environment]::GetEnvironmentVariable('ProgramW6432'))</_SsmsProgramFiles>
+    <_SsmsProgramFiles Condition="'$(_SsmsProgramFiles)' == ''">$(ProgramFiles)</_SsmsProgramFiles>
+    <SsmsIdeDir Condition="'$(SsmsIdeDir)' == ''">$(_SsmsProgramFiles)\Microsoft SQL Server Management Studio 22\Release\Common7\IDE</SsmsIdeDir>
+    <!-- SSMS assemblies reference Visual Studio 18.x while the SDK package is 17.14; SSMS's binding
+         redirects unify them at runtime, so the compile-time conflict is noise. -->
+    <MSBuildWarningsAsMessages>$(MSBuildWarningsAsMessages);MSB3277</MSBuildWarningsAsMessages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <SsmsReference Include="SqlWorkbench.Interfaces" />
+    <SsmsReference Include="SqlPackageBase" />
+    <SsmsReference Include="ConnectionDlg" />
+    <SsmsReference Include="Microsoft.SqlServer.RegSvrEnum" />
+    <SsmsReference Include="Microsoft.SqlServer.ConnectionInfo" />
+    <SsmsReference Include="Microsoft.SqlServer.Management.Sdk.Sfc" />
+    <SsmsReference Include="Microsoft.Data.SqlClient" />
+    <SsmsReference Include="Microsoft.SqlServer.GridControl" />
+    <Reference Include="@(SsmsReference)">
+      <HintPath>$(SsmsIdeDir)\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="CheckSsmsInstall" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(SsmsIdeDir)\SqlWorkbench.Interfaces.dll')"
+           Text="SSMS 22 assemblies were not found in '$(SsmsIdeDir)'. Install SSMS 22 or pass -p:SsmsIdeDir=&lt;path to Common7\IDE&gt;." />
+  </Target>
+
+  <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <_BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</_BuildInfoFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_BuildInfoFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="namespace $(RootNamespace)%3B;internal static class BuildInfo { public const string Version = &quot;$(Version)&quot;%3B }" />
+    <ItemGroup>
+      <Compile Include="$(_BuildInfoFile)" />
+      <FileWrites Include="$(_BuildInfoFile)" />
+    </ItemGroup>
+  </Target>
+
+  <ItemGroup>
+    <None Include="source.extension.vsixmanifest" SubType="Designer" />
+    <VSCTCompile Include="DidymaPackage.vsct" ResourceName="Menus.ctmenu" />
+    <Content Include="..\..\assets\didyma-90.png" Link="didyma-90.png" IncludeInVSIX="true" />
+    <Content Include="..\..\assets\didyma-200.png" Link="didyma-200.png" IncludeInVSIX="true" />
+    <!-- Manrope (SIL Open Font License) for Didyma's own windows; the licence ships beside it. -->
+    <Resource Include="..\..\assets\fonts\Manrope-*.ttf" Link="Fonts\%(Filename)%(Extension)" />
+    <Content Include="..\..\assets\fonts\OFL.txt" Link="Fonts\OFL.txt" IncludeInVSIX="true" />
+  </ItemGroup>
+
+</Project>

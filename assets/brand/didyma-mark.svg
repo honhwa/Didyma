@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Didyma mark: an all-seeing eye whose pupil is a text caret">
+  <rect width="128" height="128" rx="28" fill="#1B1446"/>
+  <path d="M12 64C29 35 48 26 64 26S99 35 116 64C99 93 80 102 64 102S29 93 12 64Z" fill="#FFC23D"/>
+  <circle cx="64" cy="64" r="25" fill="#8C7BFF"/>
+  <rect x="59" y="45" width="10" height="38" rx="3" fill="#1B1446"/>
+</svg>

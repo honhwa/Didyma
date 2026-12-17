@@ -1,0 +1,171 @@
+<p align="center"><img src="assets/readme/hero.jpg" alt="Didyma" width="100%"></p>
+
+<h1 align="center">Didyma</h1>
+
+<p align="center"><b>Knows your query before you finish it.</b><br>
+Free, open-source, lightning-fast SQL completion and productivity for SQL Server Management Studio 22.</p>
+
+<p align="center">
+  <img alt="SSMS 22" src="https://img.shields.io/badge/SSMS-22-8C7BFF">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-FFC23D">
+  <img alt="Status: preview" src="https://img.shields.io/badge/status-preview-1B1446">
+</p>
+
+---
+
+Didyma is an SSMS 22 add-in for people who write T-SQL all day. It reads your server's catalog in the
+background (every database, every linked server) and turns it into completion that understands
+initials, writes your aliases and joins, and expands `*`, `INSERT` and snippets with a single Tab.
+
+It is named after Didyma, the oracle sanctuary of Apollo on the Aegean coast: the place you went to
+learn what comes next.
+
+## Highlights
+
+| | |
+|---|---|
+| **Initials matching** | `WWIS` finds `WideWorldImportersSales`, `soh` finds `SalesOrderHeader`, and the matched letters light up. Exact, prefix, initials, word-prefix, substring and in-order matches are ranked in that order. |
+| **The whole server, not one database** | Tables, views, schemas, databases, **linked servers and their databases** in one list. A space after `FROM`, `JOIN` or `USE` opens it. |
+| **Aliases written for you** | Picking a table inserts `sales.Orders AS O`. A clash becomes `O2`, a reserved word gets a digit (`ON1`), and `INSERT INTO` / `UPDATE` / `DELETE FROM` targets get none. Columns picked later come with it: `O.OrderDate`. Each query has its own scope, so the other statements in the window never leak in. |
+| **Whole JOINs, even without foreign keys** | After `JOIN` you get `dbo.Product AS P ON P.ProductId = OL.ProductId`, from foreign keys or, when a database has none, from `<Table>Id` naming (`CreatedUserId` → `[User]`). After `ON`, the columns that match come as whole conditions (`ST.Barcode = S.Barcode`), and after `S.Barcode =` the other table's `Barcode` comes first. |
+| **Functions and types** | 140 built-in functions with their parentheses written for you: `GETDATE()` whole, `DATEADD(▌)` with the caret inside, `ROW_NUMBER() OVER (ORDER BY ▌)`. A line above the caret shows the parameters with the one you are typing in bold, a date-part argument lists `DAY`, `MONTH`, `YEAR`…, and `CAST(x AS`, `CONVERT(`, `DECLARE @x` and column definitions list the data types. |
+| **Your script counts too** | `#temp` tables, table variables, CTEs and tables the script creates are listed with their columns (from their definition or their `SELECT … INTO` list), and win over the server's. `@` lists the batch's variables and parameters with their types; `@@` the system globals. |
+| **Procedures** | `EXEC` lists the database's procedures and the common system ones; Tab writes one named argument per parameter with its type, and `@` inside the call offers the parameters not written yet. The line above the caret shows procedure and user function parameters as you type. |
+| **Clauses that write themselves** | `OPTION (` lists the query hints, `GROUP BY` offers all non-aggregated columns in one item, and inside `INSERT … VALUES (` the line above the caret says which column the value goes to. |
+| **Tab does the typing** | `SELECT *` + Tab writes the columns of that query's tables. `INSERT INTO table` + Tab writes a typed column/`VALUES` template that skips identity, computed and temporal columns; `UPDATE table` + Tab writes a `SET` line per column, each set to itself, and an open `WHERE` on the key, so nothing runs by accident. A badge under the caret tells you what Tab will do before you press it. |
+| **Unwrap sp_executesql** | *Didyma › Unwrap sp_executesql* turns a call captured from Profiler, Extended Events or an ORM into `DECLARE`s with their values and the statement itself, ready to run. |
+| **70 snippets, and yours** | `createtemp`, `trantry`, `merge`, `dedupe`, `topn`, `blocking`, `waits`, `missingidx`, `backups` and more, in 11 categories, offered in the completion list where a statement begins. Every snippet is a `.sql` file you can edit. |
+| **The Pocket** (`Ctrl+Shift+V`) | One search box over everything you copied anywhere (kept in memory only), your snippet library and your query history. Enter inserts at the caret; `Ctrl+S` saves a selection to the library under a name and category. |
+| **Query history** (`Ctrl+Alt+H`) | Every query you run, with server, database and time, searchable and one click from a new window. |
+| **Its own list** | Drawn by Didyma: compact rows, the selected table's columns with types, keys, `IDENTITY` / `NOT NULL` and row count beside it, filter buttons for tables, joins, columns, databases and snippets. Opens at the word you type, follows the SSMS theme and zoom, and keeps the size you drag its corner to. |
+| **Never waits for the server** | Catalogs are cached on disk and served instantly in the next session while the server is re-read in the background; what you ask for jumps the queue. |
+| **Table hints** | `WITH (` lists `NOLOCK`, `READPAST`, `UPDLOCK` and the other hints with what each does. After an alias, `w` offers `WITH (NOLOCK)`, and an option adds it to every table you pick in a `SELECT` (never where SQL Server rejects it). |
+| **Results grid** | A bar under every grid shows `SUM`, `AVG`, `MIN`, `MAX`, `COUNT` and `DISTINCT` of the selected cells; click a value to copy it. `Ctrl+F` on a grid finds text or a regex in every result set, with match case, whole word and a hit count. Right-click › *Didyma › Copy as* gives CSV, TSV for Excel, JSON, XML, an HTML table (pastes as a table in Word and Outlook), Markdown, the column names (with types), an `IN (...)` list, `WHERE` clauses, `INSERT` and `UPDATE` statements or a `#temp` script typed from the result's own columns; *Script to New Window* opens the scripts in a new query window and *Save Selection As* writes any format to a file. `UPDATE` matches on the first selected column, so start the selection on the key (or Ctrl+click its header first). *View Cell Value* shows a cell with JSON and XML pretty-printed. |
+| **Format** | `Ctrl+K, Ctrl+D` runs SSMS 22's built-in SQL Formatter. |
+| **Your way** | *Didyma › Settings* opens Didyma's own settings window: sections for completion, aliases and joins, Tab, the editor, the catalog, history, safety and the results grid, a search over every setting, and each change saved as you make it. |
+| **Editor navigation** | The name or `@variable` at the caret lights up wherever its batch uses it, and `BEGIN`, `END` or `CASE` lights up its partner. Hover a table, alias, column, function or variable to see its columns, type or signature. Statements can be selected, stepped through and run one at a time, aliases and variables renamed with `F2`, and `--region name` … `--endregion` blocks fold. |
+
+Coming next: snippets with several fields to Tab through, alias rules, a column picker, send a selection
+straight to a `#temp` table, streamed Excel export for millions of rows, and AI agents.
+
+## Install
+
+**Setup program** — download `Didyma-Setup.exe` from Releases and run it. It finds every SSMS 22 on
+the machine, waits for SSMS to close, and installs for your Windows user only (no administrator rights).
+
+<p align="center"><img src="assets/readme/setup-welcome.png" alt="Didyma setup" width="760"></p>
+
+For scripts and software distribution:
+
+```powershell
+Didyma-Setup.exe /quiet              # install or repair
+Didyma-Setup.exe /quiet /uninstall   # remove
+# exit codes: 0 done, 1 failed, 2 SSMS 22 not found, 3 SSMS is running
+```
+
+Requirements: SQL Server Management Studio 22 on Windows (x64 or Arm64). SSMS 22 already brings the
+.NET Framework 4.8 that Didyma needs.
+
+## Keyboard
+
+| Keys | Does |
+|---|---|
+| typing, `Ctrl+Space` | Completion: tables after `FROM`, joins after `JOIN`, columns after `alias.`, databases after `USE`, snippets and keywords where a statement begins |
+| `Tab` / `Enter` | Accept the selected item (Space never does) |
+| `Tab` after `*` | Expand to columns |
+| `Tab` after `INSERT INTO table` | Column and `VALUES` template |
+| `Tab` after a snippet name | Expand the snippet |
+| `Ctrl+Shift+V` | The Pocket: clipboard, library, history |
+| `Ctrl+Alt+H` | Query history window |
+| `Ctrl+K, Ctrl+D` | Format the document |
+| `Ctrl+F` on a results grid | Find in the results; `Enter` / `Shift+Enter` for the next / previous hit |
+| `Alt+Z` | Reopen the query window closed last (*Didyma › Recently Closed…* lists the last 20) |
+| `Ctrl+Shift+E` | Execute the statement at the caret, then put the caret back |
+| `Alt+Shift+A` | Select the statement at the caret |
+| `Alt+Shift+PgUp` / `Alt+Shift+PgDn` | Previous / next statement |
+| `Shift+F12`, `Ctrl+]` | Jump between `BEGIN`/`END`, `BEGIN TRY`/`END TRY`, `BEGIN CATCH`/`END CATCH`, `CASE`/`END` |
+| `F2` | Rename the table alias or `@variable` at the caret |
+
+## Your snippets
+
+Snippets live in `%APPDATA%\Didyma\Snippets`, one folder per category, one `.sql` file per snippet:
+
+```sql
+-- Drop and create a #temp table
+DROP TABLE IF EXISTS #Temp;
+CREATE TABLE #Temp
+(
+    Id INT NOT NULL$cursor$
+);
+```
+
+The file name is what you type before Tab, the first comment line is the description, and
+`$cursor$` is where the caret lands. Add, edit or delete files; Didyma picks changes up immediately
+and never overwrites a file you changed.
+
+## Safety and long runs
+
+- **Before it runs**: `DELETE` or `UPDATE` without a `WHERE` of its own (one in a subquery does not
+  count), `DROP` and `TRUNCATE TABLE` ask *Run* or *Cancel* first, with their line numbers. Temp
+  tables, table variables and the bodies of procedures being created are left alone. `-- nowarn` on a
+  statement's first line skips it; `-- nowarn` on a line of its own skips everything up to `-- endwarn`.
+  It can be limited to Production servers.
+- **Environments**: rules such as `srv-prod-01/Sandbox*=Sandbox; *prod*=Production; *-test*=Test` (server
+  or server/database, `*` and `?` wildcards, first match wins) put a coloured bar above each query
+  window: Production red, Test amber, Development green, Sandbox blue.
+- **Open transactions**: after each run the bar says when the window's session still has transactions
+  open (this needs `VIEW SERVER STATE`).
+- **Long runs**: a run longer than 10 seconds (adjustable) that ends while SSMS is in the background
+  flashes SSMS in the taskbar and shows a notification with the time and outcome.
+
+## Privacy
+
+Didyma talks only to the SQL Servers your query windows are connected to, with your own credentials,
+and only reads catalog metadata (`sys.*` views, `sp_catalogs`, `sp_tables_ex`, `sp_columns_ex`) and,
+after a run, the window's own row in `sys.dm_exec_sessions`. Nothing leaves your machine. Locally it keeps:
+
+| What | Where |
+|---|---|
+| Catalog cache (object and column names) | `%LOCALAPPDATA%\Didyma\catalog` — *Didyma › Reload Catalog* deletes it |
+| Query history (90 days by default) | `%APPDATA%\Didyma\history.tsv` |
+| Settings | `%APPDATA%\Didyma\settings.ini` |
+| Snippets | `%APPDATA%\Didyma\Snippets` |
+| Clipboard items | memory only, gone when SSMS closes (can be turned off) |
+| Closed query windows (last 20: text, file, server, database; never credentials) | `%APPDATA%\Didyma\closed-tabs.tsv` |
+
+Interactive Entra ID (MFA) connections are skipped for now so that no sign-in window can appear from
+the background.
+
+## Build from source
+
+You need the .NET SDK 10 or later and SSMS 22 (the build compiles against its assemblies). Visual
+Studio is not required.
+
+```powershell
+.\build.ps1      # runs the tests, builds the VSIX and Didyma-Setup.exe
+.\install.ps1    # installs the build for your user (close SSMS first); -Uninstall removes it
+```
+
+```
+src/Didyma.Core        netstandard2.0 — parser, matcher, completion engine, catalog loader, snippets, history (no SSMS types, fully unit tested)
+src/Didyma.Ssms        net48 VSIX — the thin SSMS layer: completion source and presenter, commands, Pocket, history window
+src/Didyma.Installer   net48 WPF — Didyma-Setup.exe with the VSIX embedded
+tests/Didyma.Core.Tests xUnit; catalog queries and snippets are also checked against SQL Server LocalDB when it is installed
+```
+
+SSMS does not officially support extensions, and Didyma reaches some SSMS internals (the active
+connection, later the results grid). Every such access is guarded: if an SSMS update changes one, that
+feature switches itself off and SSMS keeps working.
+
+## Contributing
+
+Issues and pull requests are welcome. Please keep `dotnet test` green and add a test with every change
+to `Didyma.Core`. Commit messages follow Conventional Commits with a leading emoji
+(`✨ feat(completion): ...`).
+
+## License
+
+MIT — see [LICENSE](LICENSE). Third-party credits are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Didyma is an independent project. It is not affiliated with or endorsed by Microsoft or by any vendor
+of commercial SSMS add-ins. SQL Server and SQL Server Management Studio are trademarks of Microsoft.

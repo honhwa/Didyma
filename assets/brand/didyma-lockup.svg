@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 128" width="420" height="128" role="img" aria-label="Didyma">
+  <style>.wm{fill:#15171E}@media (prefers-color-scheme:dark){.wm{fill:#F3F4F6}}</style>
+  <rect width="128" height="128" rx="28" fill="#1B1446"/>
+  <path d="M12 64C29 35 48 26 64 26S99 35 116 64C99 93 80 102 64 102S29 93 12 64Z" fill="#FFC23D"/>
+  <circle cx="64" cy="64" r="25" fill="#8C7BFF"/>
+  <rect x="59" y="45" width="10" height="38" rx="3" fill="#1B1446"/>
+  <text class="wm" x="152" y="86" font-family="'Segoe UI', system-ui, sans-serif" font-size="62" font-weight="600" letter-spacing="-1">Didyma</text>
+</svg>

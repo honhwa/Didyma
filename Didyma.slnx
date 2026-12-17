@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Didyma.Core/Didyma.Core.csproj" />
+    <Project Path="src/Didyma.Ssms/Didyma.Ssms.csproj" />
+    <Project Path="src/Didyma.Installer/Didyma.Installer.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Didyma.Core.Tests/Didyma.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+TestResults/
+*.vsix
+
+# Internal notes, plans and history backups: never published
+.internal/
+.claude/
