@@ -309,6 +309,8 @@
     <KeyBinding guid="guidStd2K" id="cmdFormatDocument" editor="guidVSStd97" key1="K" mod1="Control" key2="D" mod2="Control" />
     <KeyBinding guid="guidDidymaCommandSet" id="QueryHistoryCommand" editor="guidVSStd97" key1="H" mod1="Control Alt" />
     <KeyBinding guid="guidDidymaCommandSet" id="PocketCommand" editor="guidVSStd97" key1="V" mod1="Control Shift" />
+    <!-- The Text Editor scope gives Ctrl+Shift+V to Edit.ShowClipboardHistory; the SQL query editor scope outranks it. -->
+    <KeyBinding guid="guidDidymaCommandSet" id="PocketCommand" editor="guidSqlQueryEditor" key1="V" mod1="Control Shift" />
     <KeyBinding guid="guidDidymaCommandSet" id="ReopenClosedTabCommand" editor="guidVSStd97" key1="Z" mod1="Alt" />
     <!-- Editor commands in SSMS's "SQL Query Editor" scope, which outranks the Global bindings of the same
          keys (View.ResourceView, Project.AddExistingItem). Shift+F12 stays Global: free in SSMS itself,

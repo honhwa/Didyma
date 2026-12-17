@@ -48,6 +48,10 @@ internal sealed class CompleteWordCommandFilter : IOleCommandTarget
     private static readonly System.Text.RegularExpressions.Regex AfterTableKeyword =
         new(@"\b(from|join|use|into|update|apply|using|exec|execute)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
+    /// <summary>Edit.ShowClipboardHistory, the shell's own Ctrl+Shift+V, read from SSMS 22's command table.</summary>
+    private static readonly Guid ShowClipboardHistory = new("160961B3-909D-4B28-9353-A1BEF587B4A6");
+    private const uint ShowClipboardHistoryId = 33;
+
     private readonly IWpfTextView _view;
     private readonly IAsyncCompletionBroker _broker;
     internal IOleCommandTarget? Next;
@@ -74,8 +78,9 @@ internal sealed class CompleteWordCommandFilter : IOleCommandTarget
             return VSConstants.S_OK;
         }
 
-        // Ctrl+Shift+V (Edit.CycleClipboardRing) opens the Pocket instead of cycling blind.
-        if (pguidCmdGroup == VSConstants.GUID_VSStandardCommandSet97 && nCmdID == (uint)VSConstants.VSStd97CmdID.PasteNextTBXCBItem)
+        // Ctrl+Shift+V opens the Pocket: Edit.ShowClipboardHistory in the SSMS 22 shell, Edit.CycleClipboardRing in older ones.
+        if ((pguidCmdGroup == ShowClipboardHistory && nCmdID == ShowClipboardHistoryId) ||
+            (pguidCmdGroup == VSConstants.GUID_VSStandardCommandSet97 && nCmdID == (uint)VSConstants.VSStd97CmdID.PasteNextTBXCBItem))
         {
             Pocket.PocketWindow.Toggle(_view);
             return VSConstants.S_OK;
