@@ -85,6 +85,13 @@ public sealed class DidymaPackage : AsyncPackage
             else Log.Info("Open a query window first; the Pocket inserts at its caret.");
         }, new CommandID(PackageIds.CommandSet, PackageIds.PocketCommandId))));
 
+        Register("Pick Columns", () => commands.AddCommand(new MenuCommand((_, _) =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (Pocket.EditorTracker.LastFocused is { } view) Editor.ColumnPickerWindow.Open(view);
+            else Log.Info("Open a query window first; Pick Columns inserts at its caret.");
+        }, new CommandID(PackageIds.CommandSet, PackageIds.PickColumnsCommandId))));
+
         Register("Query History", () => commands.AddCommand(new MenuCommand((_, _) =>
             _ = JoinableTaskFactory.RunAsync(async () =>
             {
