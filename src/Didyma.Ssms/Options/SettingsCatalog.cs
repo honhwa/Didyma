@@ -83,6 +83,15 @@ internal static class SettingsCatalog
                 new SettingItem(nameof(DidymaSettings.HistoryDays), "Keep history for", "Applies after SSMS restarts.", nameof(DidymaSettings.RecordHistory), SettingKind.Number, "days"),
                 new SettingItem(nameof(DidymaSettings.WatchClipboard), "Keep what you copy for the Pocket", "In memory only, never written to disk."),
             }),
+        new SettingSection("Sessions", "Your open query windows, kept safe if SSMS closes unexpectedly.",
+            "M2.8 8a5.2 5.2 0 1 0 1.5-3.7 M2.6 2.4v2.8h2.8 M8 5.5v2.7l1.8 1.1", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.AutosaveQueries), "Autosave open query windows",
+                    "New queries and unsaved edits, with their server and database; never passwords, and never into your files. Stored in %APPDATA%\\Didyma\\sessions, the last 5 sessions."),
+                new SettingItem(nameof(DidymaSettings.AutosaveSeconds), "Save every", null, nameof(DidymaSettings.AutosaveQueries), SettingKind.Number, "seconds"),
+                new SettingItem(nameof(DidymaSettings.OfferRestoreAfterCrash), "Offer to restore them after SSMS closes unexpectedly",
+                    "Didyma > Restore Last Session brings them back any time.", nameof(DidymaSettings.AutosaveQueries)),
+            }),
         new SettingSection("Safety", "Second thoughts before risky runs, and where you are connected.",
             "M8 2.2l5 1.8v4c0 3-2.2 5.2-5 6-2.8-.8-5-3-5-6v-4z M6 8l1.5 1.5L10.5 6.5", new[]
             {

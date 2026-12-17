@@ -49,6 +49,12 @@ public sealed class DidymaPackage : AsyncPackage
             if (GetGlobalService(typeof(DTE)) is DTE dte) HistoryRecorder.Start(dte);
         });
 
+        Register("session autosave", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Sessions.SessionKeeper.Start(dte, JoinableTaskFactory);
+        });
+
         if (await GetServiceAsync(typeof(IMenuCommandService)) is not OleMenuCommandService commands)
         {
             Log.Error("The menu command service is not available; Didyma commands are off.");

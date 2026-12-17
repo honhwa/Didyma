@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Microsoft.SqlServer.Management.Smo.RegSvrEnum;
 using Microsoft.SqlServer.Management.UI.ConnectionDlg;
 using Microsoft.SqlServer.Management.UI.VSIntegration;
@@ -37,6 +38,34 @@ internal static class QueryWindows
         }
 
         return null;
+    }
+
+    /// <summary>Every open query window, with the document window that shows it.</summary>
+    public static List<(IVsWindowFrame Frame, ISqlToolsWindowWithConnectionState Window)> All()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var all = new List<(IVsWindowFrame, ISqlToolsWindowWithConnectionState)>();
+        if (Package.GetGlobalService(typeof(SVsUIShell)) is not IVsUIShell shell ||
+            ErrorHandler.Failed(shell.GetDocumentWindowEnum(out var frames)) || frames is null)
+        {
+            return all;
+        }
+
+        var one = new IVsWindowFrame[1];
+        while (frames.Next(1, one, out var fetched) == VSConstants.S_OK && fetched == 1)
+        {
+            if (Window(one[0]) is { } window) all.Add((one[0], window));
+        }
+
+        return all;
+    }
+
+    /// <summary>The window's text has unsaved edits; true when that cannot be told, so nothing is lost on a guess.</summary>
+    public static bool IsDirty(IVsWindowFrame frame)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return !(ErrorHandler.Succeeded(frame.GetProperty((int)__VSFPROPID.VSFPROPID_DocData, out var data)) && data is IVsPersistDocData doc &&
+                 ErrorHandler.Succeeded(doc.IsDocDataDirty(out var dirty)) && dirty == 0);
     }
 
     /// <summary>The query window (SSMS's SqlScriptEditorControl) shown in <paramref name="frame"/>; null for other documents.</summary>
