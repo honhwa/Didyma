@@ -311,13 +311,14 @@ public static class CompletionEngine
                 return;
             }
 
-            foreach (var s in JoinSuggester.Suggest(ResolveScope(), _usedAliases, _options.JoinsByNaming, _options.UpperCaseAlias))
+            foreach (var s in JoinSuggester.Suggest(ResolveScope(), _usedAliases, _options.JoinsByNaming, _options.UpperCaseAlias, _options.Rules))
             {
                 var name = DatabasePrefix(s.Server, s.Database.Name) + Quote(s.Target.Schema) + "." + Quote(s.Target.Name);
                 var hint = _noLockWanted && s.Server is null ? NoLock : "";
+                var alias = s.Alias.Length == 0 ? "" : _options.AliasSeparator + s.Alias;
                 Items.Add(new CompletionCandidate(
-                    $"{s.Target.Name}{_options.AliasSeparator}{s.Alias}{hint} ON {s.Condition}",
-                    $"{name}{_options.AliasSeparator}{s.Alias}{hint} ON {s.Condition}",
+                    $"{s.Target.Name}{alias}{hint} ON {s.Condition}",
+                    $"{name}{alias}{hint} ON {s.Condition}",
                     s.Target.Name,
                     CandidateKind.Join,
                     s.Source == JoinSource.ForeignKey ? "foreign key" : "naming",
@@ -481,7 +482,8 @@ public static class CompletionEngine
             {
                 var kind = _script.KindOf(o);
                 var insert = (o.Schema.Length > 0 ? Quote(o.Schema) + "." : "") + (kind == DeclaredKind.TableVariable ? o.Name : Quote(o.Name));
-                if (_aliasWanted) insert += _options.AliasSeparator + AliasGenerator.Create(o.Name.TrimStart('#', '@'), _usedAliases, _options.UpperCaseAlias);
+                var alias = _aliasWanted ? AliasGenerator.Create(o.Name.TrimStart('#', '@'), _usedAliases, _options.UpperCaseAlias, _options.Rules, o.Schema) : "";
+                if (alias.Length > 0) insert += _options.AliasSeparator + alias;
                 // NOLOCK only on #temp and ordinary tables: a CTE takes no table hints.
                 if (_noLockWanted && kind is DeclaredKind.TempTable or DeclaredKind.Table) insert += NoLock;
                 var detail = kind switch { DeclaredKind.TempTable => "temp table", DeclaredKind.TableVariable => "table variable", DeclaredKind.Cte => "CTE", _ => "in this script" };
@@ -589,7 +591,8 @@ public static class CompletionEngine
                 }
                 else
                 {
-                    if (_aliasWanted) insert += _options.AliasSeparator + AliasGenerator.Create(o.Name, _usedAliases, _options.UpperCaseAlias);
+                    var alias = _aliasWanted ? AliasGenerator.Create(o.Name, _usedAliases, _options.UpperCaseAlias, _options.Rules, o.Schema) : "";
+                    if (alias.Length > 0) insert += _options.AliasSeparator + alias;
                     if (_noLockWanted && !remote) insert += NoLock;
                 }
 

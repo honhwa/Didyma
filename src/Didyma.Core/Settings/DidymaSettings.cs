@@ -33,6 +33,9 @@ public sealed class DidymaSettings
     public bool DotAfterContainer { get; set; } = true;
     public bool AddNoLock { get; set; }
 
+    /// <summary>The user's own aliases, "pattern=alias; ..."; see <see cref="Completion.AliasRules"/>.</summary>
+    public string AliasRules { get; set; } = "";
+
     public bool TabStar { get; set; } = true;
     public bool TabInsert { get; set; } = true;
     public bool TabSnippets { get; set; } = true;
@@ -73,7 +76,7 @@ public sealed class DidymaSettings
     public bool HoverInfo { get; set; } = true;
     public bool NamedRegions { get; set; } = true;
 
-    public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock);
+    public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock, AliasRules);
     public TabOptions TabOptions => new(TabStar, TabInsert, TabSnippets, TabExec);
 
     public DidymaSettings Clone() => (DidymaSettings)MemberwiseClone();

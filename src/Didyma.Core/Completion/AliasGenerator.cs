@@ -13,12 +13,18 @@ public static class AliasGenerator
     /// A used alias is numbered from 2 (PV2); a reserved word from 1 (OrderNumber → ON1), so the
     /// alias never needs brackets. <paramref name="usedAliases"/> is compared case-insensitively.
     /// </summary>
-    public static string Create(string objectName, IEnumerable<string> usedAliases, bool upperCase = true)
+    /// <param name="rules">The user's own aliases win over initials; "" from a rule means no alias.</param>
+    public static string Create(string objectName, IEnumerable<string> usedAliases, bool upperCase = true, AliasRules? rules = null, string? schema = null)
     {
+        var used = new HashSet<string>(usedAliases, StringComparer.OrdinalIgnoreCase);
+        if (rules?.Find(schema, objectName) is { } ruled)
+        {
+            return ruled.Length == 0 || !used.Contains(ruled) ? ruled : FirstFree(ruled, 2, used);
+        }
+
         var words = NameWords.Split(objectName);
         var alias = words.Count == 0 ? "T" : string.Concat(words.Select(w => char.ToUpperInvariant(w[0])));
         if (!upperCase) alias = alias.ToLowerInvariant();
-        var used = new HashSet<string>(usedAliases, StringComparer.OrdinalIgnoreCase);
 
         if (SqlKeywords.IsKeyword(alias))
         {

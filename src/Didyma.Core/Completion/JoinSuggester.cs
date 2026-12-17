@@ -32,7 +32,7 @@ public static class JoinSuggester
 {
     private const int MaxSuggestions = 60;
 
-    public static IReadOnlyList<JoinSuggestion> Suggest(IReadOnlyList<ResolvedTable> scope, IEnumerable<string> usedAliases, bool byNaming = true, bool upperCaseAlias = true)
+    public static IReadOnlyList<JoinSuggestion> Suggest(IReadOnlyList<ResolvedTable> scope, IEnumerable<string> usedAliases, bool byNaming = true, bool upperCaseAlias = true, AliasRules? rules = null)
     {
         var used = usedAliases.ToList();
         var inScope = new HashSet<DbObject>(scope.Select(s => s.Object));
@@ -44,9 +44,11 @@ public static class JoinSuggester
             // pairs: From = target column, To = scope column
             if (target is null || inScope.Contains(target) || !target.IsTableLike || suggestions.Count >= MaxSuggestions) return;
             if (!seen.Add((target, string.Join(",", pairs.Select(p => p.From + "=" + p.To).OrderBy(x => x, StringComparer.OrdinalIgnoreCase)).ToUpperInvariant()))) return;
-            var alias = AliasGenerator.Create(target.Name, used, upperCaseAlias);
+            var alias = AliasGenerator.Create(target.Name, used, upperCaseAlias, rules, target.Schema);
+            // A rule that gives no alias: the condition names the table itself.
+            var qualifier = alias.Length == 0 ? SqlIdentifier.Quote(target.Name) : alias;
             var condition = string.Join(" AND ", pairs.Select(p =>
-                $"{alias}.{SqlIdentifier.Quote(p.From)} = {SqlIdentifier.Quote(from.Qualifier)}.{SqlIdentifier.Quote(p.To)}"));
+                $"{qualifier}.{SqlIdentifier.Quote(p.From)} = {SqlIdentifier.Quote(from.Qualifier)}.{SqlIdentifier.Quote(p.To)}"));
             suggestions.Add(new JoinSuggestion(target, from.Database, from.Server, alias, condition, source));
         }
 

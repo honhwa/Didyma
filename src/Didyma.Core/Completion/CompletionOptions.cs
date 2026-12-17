@@ -9,6 +9,7 @@ namespace Didyma.Core.Completion;
 /// <param name="QualifyColumns">PV.Name rather than Name when the table has an alias.</param>
 /// <param name="DotAfterContainer">A picked database, schema or linked server gets its dot and opens the list on its members.</param>
 /// <param name="AddNoLock">Picked tables of a SELECT get WITH (NOLOCK).</param>
+/// <param name="AliasRuleText">The user's alias rules; see <see cref="AliasRules"/>.</param>
 public sealed record CompletionOptions(
     bool AutoAlias = true,
     bool UpperCaseAlias = true,
@@ -17,9 +18,14 @@ public sealed record CompletionOptions(
     bool LinkedServers = true,
     bool QualifyColumns = true,
     bool DotAfterContainer = true,
-    bool AddNoLock = false)
+    bool AddNoLock = false,
+    string AliasRuleText = "")
 {
+    private AliasRules? _rules;
+
     public static CompletionOptions Default { get; } = new();
+
+    public AliasRules Rules => _rules ??= AliasRules.Parse(AliasRuleText);
 
     /// <summary>What goes between a table and its alias: " AS " or " ".</summary>
     public string AliasSeparator => AliasWithAs ? " AS " : " ";
