@@ -86,7 +86,7 @@ Requirements: SQL Server Management Studio 22 on Windows (x64 or Arm64). SSMS 22
 | `Ctrl+Shift+E` | Execute the statement at the caret, then put the caret back (*Didyma › Execute to Caret* runs everything above it too) |
 | `Alt+Shift+A` | Select the statement at the caret |
 | `Alt+Shift+PgUp` / `Alt+Shift+PgDn` | Previous / next statement |
-| `Shift+F12`, `Ctrl+]` | Jump between `BEGIN`/`END`, `BEGIN TRY`/`END TRY`, `BEGIN CATCH`/`END CATCH`, `CASE`/`END` |
+| `Shift+F12`, `Ctrl+]` | Jump between `BEGIN`/`END`, `BEGIN TRY`/`END TRY`, `BEGIN CATCH`/`END CATCH`, `CASE`/`END`; `Shift+F12` also jumps between an `INSERT` column and its value |
 | `F2` | Rename the table alias or `@variable` at the caret |
 
 ## Your snippets

@@ -107,7 +107,10 @@ internal sealed class EditorCommandFilter : IOleCommandTarget
         switch (id)
         {
             case PackageIds.JumpToMatchingKeywordCommandId:
-                if (!JumpToPartner()) Status("Put the caret on BEGIN, END or CASE to jump to its partner.");
+                // In an INSERT, a column and its value are partners too (not for Ctrl+], which stays on parentheses).
+                if (JumpToPartner()) break;
+                if (InsertPairs.PartnerOf(_view.TextSnapshot.GetText(), Caret) is { } value) MoveTo(value);
+                else Status("Put the caret on BEGIN, END or CASE, or on an INSERT column or value, to jump to its partner.");
                 break;
             case PackageIds.SelectStatementCommandId:
                 if (StatementAtCaret() is { } statement) Select(statement);
