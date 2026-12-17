@@ -226,19 +226,16 @@ internal static class SessionKeeper
         s_timer?.Stop();
         if (s_session is not { } session) return;
         var seen = UserSettings.Current.AutosaveQueries ? Look() : new List<Seen>();
-        var last = s_saving.ContinueWith(_ =>
-        {
-            // No windows left means they closed before this event; the last autosave then stands.
-            if (seen.Count > 0) Save(session, seen);
-            session.MarkClosed();
-        }, TaskScheduler.Default);
+        // The mark does not wait for the save: a slow save must not leave a clean exit looking like a crash.
+        var marked = Task.Run(session.MarkClosed);
+        // No windows left means they closed before this event; the last autosave then stands.
+        var saved = s_saving.ContinueWith(_ => { if (seen.Count > 0) Save(session, seen); }, TaskScheduler.Default);
 
-        // The one wait on the disk: the process may end before a background write lands, and a
-        // missing mark would offer a restore after a clean exit.
+        // The one wait on the disk: the process may end before a background write lands.
         try
         {
-#pragma warning disable VSTHRD002 // the task runs on the thread pool and never needs this thread
-            last.Wait(TimeSpan.FromSeconds(3));
+#pragma warning disable VSTHRD002 // the tasks run on the thread pool and never need this thread
+            Task.WaitAll(new[] { marked, saved }, TimeSpan.FromSeconds(3));
 #pragma warning restore VSTHRD002
         }
         catch (Exception ex)
