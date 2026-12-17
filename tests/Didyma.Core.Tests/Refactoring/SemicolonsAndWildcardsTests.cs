@@ -32,12 +32,12 @@ public class SemicolonsAndWildcardsTests
     [Fact]
     public void Every_star_is_expanded_and_count_star_is_left_alone()
     {
-        var text = "SELECT * FROM dbo.Color;\nSELECT COUNT(*) FROM dbo.Color;\nSELECT C.* FROM dbo.Color AS C;";
+        var text = "SELECT * FROM dbo.Color;\nSELECT COUNT(*), ColorId * 2 FROM dbo.Color;\nSELECT C.* FROM dbo.Color AS C;";
         var edits = Wildcards.ExpandAll(text, new ShopOnly(), "Shop");
         Assert.Equal(2, edits.Count);
         foreach (var e in edits) text = text.Remove(e.Start, e.Length).Insert(e.Start, e.NewText);
         Assert.DoesNotContain("SELECT * FROM", text);
-        Assert.Contains("COUNT(*)", text);
+        Assert.Contains("COUNT(*), ColorId * 2 FROM", text);
         Assert.Contains("C.ColorId", text);
     }
 }
