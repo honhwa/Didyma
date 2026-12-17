@@ -11,6 +11,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using EnvDTE;
 using Microsoft.SqlServer.Management.UI.VSIntegration;
@@ -112,6 +113,10 @@ internal sealed class QueryHistoryControl : UserControl
     private readonly SqlPreview _preview = new();
     private readonly DispatcherTimer _searchDelay = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private int _period = 1;
+    private List<HistoryRow> _rows = new();
+    // Per column, the values left ticked in its filter; a column without an entry shows every value.
+    private readonly Dictionary<string, HashSet<string>> _filters = new();
+    private readonly Dictionary<string, CrispImage> _filterIcons = new();
 
     public QueryHistoryControl()
     {
@@ -271,6 +276,7 @@ internal sealed class QueryHistoryControl : UserControl
         header.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension(HeaderColors.SeparatorLineBrushKey)));
         header.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
         header.Setters.Add(new Setter(PaddingProperty, new Thickness(5, 3, 5, 3)));
+        header.Setters.Add(new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
         _grid.ColumnHeaderStyle = header;
 
         var cell = new Style(typeof(DataGridCell));
@@ -289,7 +295,7 @@ internal sealed class QueryHistoryControl : UserControl
         status.SetValue(HeightProperty, 16.0);
         status.SetBinding(CrispImage.MonikerProperty, new Binding(nameof(HistoryRow.Status)));
         status.SetBinding(ToolTipProperty, new Binding(nameof(HistoryRow.StatusText)));
-        _grid.Columns.Add(new DataGridTemplateColumn { Header = "", Width = 26, CanUserSort = true, SortMemberPath = "Entry.Status", CellTemplate = new DataTemplate { VisualTree = status } });
+        _grid.Columns.Add(new DataGridTemplateColumn { Header = FilterHeader("", nameof(HistoryRow.StatusText)), Width = 40, CanUserSort = true, SortMemberPath = "Entry.Status", CellTemplate = new DataTemplate { VisualTree = status } });
         _grid.Columns.Add(Text("Query Text", nameof(HistoryRow.QueryText), new DataGridLength(4, DataGridLengthUnitType.Star), 200));
         _grid.Columns.Add(Text("Size (Bytes)", nameof(HistoryRow.Size), new DataGridLength(90), 60, alignRight: true));
         var executed = Text("Executed On", nameof(HistoryRow.ExecutedOn), new DataGridLength(140), 100);
@@ -300,10 +306,12 @@ internal sealed class QueryHistoryControl : UserControl
         var duration = Text("Duration", nameof(HistoryRow.Duration), new DataGridLength(95), 70);
         duration.SortMemberPath = nameof(HistoryRow.DurationMs);
         _grid.Columns.Add(duration);
-        _grid.Columns.Add(Text("Source", nameof(HistoryRow.Source), new DataGridLength(1, DataGridLengthUnitType.Star), 80));
-        _grid.Columns.Add(Text("Server", nameof(HistoryRow.Server), new DataGridLength(1, DataGridLengthUnitType.Star), 80));
-        _grid.Columns.Add(Text("User", nameof(HistoryRow.User), new DataGridLength(1, DataGridLengthUnitType.Star), 80));
-        _grid.Columns.Add(Text("Database", nameof(HistoryRow.Database), new DataGridLength(1, DataGridLengthUnitType.Star), 80));
+        foreach (var name in new[] { nameof(HistoryRow.Source), nameof(HistoryRow.Server), nameof(HistoryRow.User), nameof(HistoryRow.Database) })
+        {
+            var column = Text(name, name, new DataGridLength(1, DataGridLengthUnitType.Star), 80);
+            column.Header = FilterHeader(name, name);
+            _grid.Columns.Add(column);
+        }
 
         _grid.SelectionChanged += (_, _) => _preview.Show(Selected?.Text ?? "");
         _grid.MouseDoubleClick += (_, e) =>
@@ -348,6 +356,95 @@ internal sealed class QueryHistoryControl : UserControl
         return column;
     }
 
+    /// <summary>A column title with a funnel that lists the column's values to tick, as a spreadsheet filter does.</summary>
+    private FrameworkElement FilterHeader(string title, string property)
+    {
+        var icon = new CrispImage { Moniker = KnownMonikers.Filter, Width = 12, Height = 12, Opacity = 0.45 };
+        _filterIcons[property] = icon;
+        // A button of its own: the click filters and never reaches the header, so it does not sort.
+        var button = new Button
+        {
+            Content = icon, Padding = new Thickness(2, 0, 2, 0), Margin = new Thickness(4, 0, 0, 0),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), Focusable = false, Cursor = Cursors.Hand,
+            ToolTip = "Filter by " + (title.Length == 0 ? "status" : title.ToLowerInvariant()),
+        };
+        button.Click += (_, e) =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            ShowFilter(button, property);
+            e.Handled = true;
+        };
+        var panel = new DockPanel();
+        DockPanel.SetDock(button, Dock.Right);
+        panel.Children.Add(button);
+        panel.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+        return panel;
+    }
+
+    private static Func<HistoryRow, string> ValueOf(string property) => property switch
+    {
+        nameof(HistoryRow.StatusText) => r => r.StatusText,
+        nameof(HistoryRow.Source) => r => r.Source,
+        nameof(HistoryRow.Server) => r => r.Server,
+        nameof(HistoryRow.User) => r => r.User,
+        _ => r => r.Database,
+    };
+
+    private void ShowFilter(FrameworkElement anchor, string property)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var value = ValueOf(property);
+        _filters.TryGetValue(property, out var ticked);
+        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        var all = new MenuItem { Header = new TextBlock { Text = "(Select All)" }, IsCheckable = true, StaysOpenOnClick = true };
+        var items = _rows.GroupBy(value).OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => new MenuItem
+            {
+                // A TextBlock, so an underscore in a file name is shown rather than taken as an access key.
+                Header = new TextBlock { Text = $"{(g.Key.Length == 0 ? "(Blanks)" : g.Key)}   {g.Count():N0}" },
+                Tag = g.Key, IsCheckable = true, IsChecked = ticked?.Contains(g.Key) ?? true, StaysOpenOnClick = true,
+            })
+            .ToList();
+        all.IsChecked = items.All(i => i.IsChecked);
+
+        void Apply()
+        {
+            var picked = items.Where(i => i.IsChecked).Select(i => (string)i.Tag).ToList();
+            if (picked.Count == items.Count) _filters.Remove(property);
+            else _filters[property] = new HashSet<string>(picked, StringComparer.Ordinal);
+            all.IsChecked = picked.Count == items.Count;
+            ApplyFilters();
+        }
+
+        all.Click += (_, _) =>
+        {
+            foreach (var item in items) item.IsChecked = all.IsChecked;
+            Apply();
+        };
+        menu.Items.Add(all);
+        menu.Items.Add(new Separator());
+        foreach (var item in items)
+        {
+            item.Click += (_, _) => Apply();
+            menu.Items.Add(item);
+        }
+
+        menu.IsOpen = true;
+    }
+
+    /// <summary>The column filters on top of the search and the period, and the count of what is left.</summary>
+    private void ApplyFilters()
+    {
+        if (_grid.ItemsSource is not ICollectionView view) return;
+        var filters = _filters.Select(f => (Value: ValueOf(f.Key), Ticked: f.Value)).ToList();
+        view.Filter = filters.Count == 0 ? null : o => filters.All(f => f.Ticked.Contains(f.Value((HistoryRow)o)));
+        foreach (var icon in _filterIcons) icon.Value.Opacity = _filters.ContainsKey(icon.Key) ? 1 : 0.45;
+        var shown = filters.Count == 0 ? _rows.Count : view.Cast<object>().Count();
+        _count.Text = _rows.Count >= MaxShown && filters.Count == 0
+            ? $"{MaxShown:N0}+ queries found"
+            : $"{shown:N0} {(shown == 1 ? "query" : "queries")} found";
+    }
+
     private ContextMenu RowMenu()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
@@ -383,7 +480,7 @@ internal sealed class QueryHistoryControl : UserControl
             var since = Periods[_period].Since(DateTime.Now)?.ToUniversalTime();
             var found = HistoryRecorder.History.Search(_search.Text, MaxShown, since);
             var keep = Selected?.Id;
-            var rows = found.Select(e => new HistoryRow(e)).ToList();
+            var rows = _rows = found.Select(e => new HistoryRow(e)).ToList();
             var view = CollectionViewSource.GetDefaultView(rows);
             if (_grid.Columns.FirstOrDefault(c => c.SortDirection is not null) is { } sorted)
             {
@@ -391,7 +488,7 @@ internal sealed class QueryHistoryControl : UserControl
             }
 
             _grid.ItemsSource = view;
-            _count.Text = found.Count >= MaxShown ? $"{MaxShown:N0}+ queries found" : $"{found.Count:N0} {(found.Count == 1 ? "query" : "queries")} found";
+            ApplyFilters();
             var again = rows.FirstOrDefault(r => keep is { Length: > 0 } && r.Entry.Id == keep) ?? view.Cast<HistoryRow>().FirstOrDefault();
             _grid.SelectedItem = again;
             if (again is null) _preview.Show("");
