@@ -10,7 +10,9 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
-## Unreleased
+## 1.0.0 - 2026-12-17
+
+The first stable release: the version numbers now follow the rules above.
 
 ### Added
 
@@ -23,10 +25,15 @@ VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged 
 - Data viewer: binary values as a hex dump, images and PDF pages shown in place, text stored in
   `varbinary` decoded, and the original file saved with its extension; binary values up to the
   Maximum Characters Retrieved setting now arrive whole instead of at half of it.
+- Completion info box and hover: owners and `MS_Description` of tables, views, routines, columns and
+  parameters, a table's indexes (read when first shown, about a millisecond each) and sensitivity
+  classifications (SQL Server 2019 and later); classified columns carry a tag in the list, which
+  *Settings › Completion › Mark classified columns* turns off.
 
 ### Changed
 
 - One version number for every assembly and the setup program, read from the VSIX manifest.
+- The catalog cache moves to format 3; an older cache file is read again from the server once.
 
 ### Fixed
 
