@@ -59,17 +59,23 @@ internal static class RunWatcher
     private static bool s_off;
 
     // DTE drops its event sources unless someone holds them.
-    private static CommandEvents? s_executeEvents;
+    private static CommandEvents[] s_executeEvents = Array.Empty<CommandEvents>();
 
     public static void Start(DTE dte)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         var execute = dte.Commands.Item("Query.Execute");
-        s_executeEvents = dte.Events.CommandEvents[execute.Guid, execute.ID];
-        s_executeEvents.BeforeExecute += (string guid, int id, object customIn, object customOut, ref bool cancel) =>
+        // Query.Parse (2) and Display Estimated Execution Plan (11) of the same command set use the window's connection too.
+        var ids = new[] { execute.ID, 2, 11 };
+        s_executeEvents = new CommandEvents[ids.Length];
+        for (var i = 0; i < ids.Length; i++)
         {
-            if (!cancel) Watch();
-        };
+            s_executeEvents[i] = dte.Events.CommandEvents[execute.Guid, ids[i]];
+            s_executeEvents[i].BeforeExecute += (string guid, int id, object customIn, object customOut, ref bool cancel) =>
+            {
+                if (!cancel) Watch();
+            };
+        }
     }
 
     /// <summary>A run ended in a query window (its SqlScriptEditorControl): how long it took and SSMS's result. Raised on the UI thread.</summary>
@@ -202,7 +208,8 @@ internal static class RunWatcher
                 state.OpenTransactions = reading?.OpenTransactions > 0 ? reading.OpenTransactions : null;
                 if (!settings.InsightsRunCost) return;
                 var cost = RunCost.Between(state.Baseline, reading, elapsed, rows, note ?? (state.Baseline is null ? FirstRunNote : null));
-                if (reading is { IsPartial: false }) state.Baseline = reading;
+                // Without a reading the next run has no starting point, rather than one that spans two runs.
+                state.Baseline = reading is { IsPartial: false } ? reading : null;
                 state.Cost = cost;
                 if (settings.InsightsStatusBar && Package.GetGlobalService(typeof(SVsStatusbar)) is IVsStatusbar bar) bar.SetText($"{PackageIds.DisplayName}: {cost.Summary()}");
                 Measured?.Invoke(editor, cost);
