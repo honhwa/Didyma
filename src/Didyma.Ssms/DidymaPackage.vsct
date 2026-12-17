@@ -291,6 +291,12 @@
           <ButtonText>Execute Current Statement</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidDidymaCommandSet" id="ExecuteToCaretCommand" priority="0x0110" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Execute to Caret</ButtonText>
+        </Strings>
+      </Button>
       <Button guid="guidDidymaCommandSet" id="SelectStatementCommand" priority="0x0200" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
         <Strings>
@@ -421,6 +427,7 @@
       <IDSymbol name="NextStatementCommand" value="0x0403" />
       <IDSymbol name="ExecuteStatementCommand" value="0x0404" />
       <IDSymbol name="RenameCommand" value="0x0405" />
+      <IDSymbol name="ExecuteToCaretCommand" value="0x0406" />
       <IDSymbol name="DidymaNavigateGroup" value="0x04F0" />
       <IDSymbol name="PickColumnsCommand" value="0x0600" />
       <IDSymbol name="RestoreLastSessionCommand" value="0x0500" />

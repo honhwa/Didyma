@@ -83,7 +83,7 @@ Requirements: SQL Server Management Studio 22 on Windows (x64 or Arm64). SSMS 22
 | `Ctrl+K, Ctrl+D` | Format the document |
 | `Ctrl+F` on a results grid | Find in the results; `Enter` / `Shift+Enter` for the next / previous hit |
 | `Alt+Z` | Reopen the query window closed last (*Didyma › Recently Closed…* lists the last 20) |
-| `Ctrl+Shift+E` | Execute the statement at the caret, then put the caret back |
+| `Ctrl+Shift+E` | Execute the statement at the caret, then put the caret back (*Didyma › Execute to Caret* runs everything above it too) |
 | `Alt+Shift+A` | Select the statement at the caret |
 | `Alt+Shift+PgUp` / `Alt+Shift+PgDn` | Previous / next statement |
 | `Shift+F12`, `Ctrl+]` | Jump between `BEGIN`/`END`, `BEGIN TRY`/`END TRY`, `BEGIN CATCH`/`END CATCH`, `CASE`/`END` |

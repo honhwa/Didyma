@@ -60,6 +60,7 @@ internal static class PackageIds
     public const int NextStatementCommandId = 0x0403;
     public const int ExecuteStatementCommandId = 0x0404;
     public const int RenameCommandId = 0x0405;
+    public const int ExecuteToCaretCommandId = 0x0406;
     /// <summary>Didyma > Pick Columns.</summary>
     public const int PickColumnsCommandId = 0x0600;
     /// <summary>Didyma > Restore Last Session and Close Unmodified Query Windows.</summary>
