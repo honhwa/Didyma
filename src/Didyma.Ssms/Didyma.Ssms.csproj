@@ -64,6 +64,13 @@
       <HintPath>$(SsmsIdeDir)\%(Identity).dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- WebView2 shows PDF cells; SSMS ships it in PrivateAssemblies with binding redirects in SSMS.exe.config. -->
+    <SsmsPrivateReference Include="Microsoft.Web.WebView2.Core" />
+    <SsmsPrivateReference Include="Microsoft.Web.WebView2.Wpf" />
+    <Reference Include="@(SsmsPrivateReference)">
+      <HintPath>$(SsmsIdeDir)\PrivateAssemblies\%(Identity).dll</HintPath>
+      <Private>false</Private>
+    </Reference>
   </ItemGroup>
 
   <Target Name="CheckSsmsInstall" BeforeTargets="ResolveAssemblyReferences">

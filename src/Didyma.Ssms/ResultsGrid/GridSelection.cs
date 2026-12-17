@@ -106,13 +106,20 @@ internal sealed class GridSelection
         return ReadHeader(internals) with { Rows = rows };
     }
 
-    /// <summary>The top-left cell of the first selected block: its text (null for NULL), column name and SQL type.</summary>
-    public (string? Text, string Column, string? Type) FirstCell(GridInternals internals)
+    /// <summary>
+    /// The top-left cell of the first selected block: its text, or its bytes when it is binary and SSMS hands
+    /// them over (both null for NULL), column name, SQL type, and how much of a value SSMS keeps per cell.
+    /// </summary>
+    public (string? Text, byte[]? Bytes, string Column, string? Type, int? Cap) FirstCell(GridInternals internals)
     {
         var block = _blocks[0];
         var column = block.Columns[0];
-        var text = internals.NullTest(_storage)(block.Top, column) ? null : _storage.GetCellDataAsString(block.Top, column);
-        return (text, internals.ColumnName(_storage, column), block.Types[0]);
+        var type = block.Types[0];
+        var name = internals.ColumnName(_storage, column);
+        var cap = internals.MaxCharsToStore(_storage);
+        if (internals.NullTest(_storage)(block.Top, column)) return (null, null, name, type, cap);
+        var bytes = BinaryValue.IsBinaryType(type) ? internals.Bytes(_storage, block.Top, column) : null;
+        return (bytes is null ? _storage.GetCellDataAsString(block.Top, column) : null, bytes, name, type, cap);
     }
 
     /// <summary><see cref="ReadTable"/>'s columns without reading a row, so any selection size is quick.</summary>
