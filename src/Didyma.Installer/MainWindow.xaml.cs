@@ -68,7 +68,7 @@ public partial class MainWindow : Window
         }
 
         var installed = _targets.Any(t => t.HasDidyma);
-        InstallButton.Content = installed ? Strings.Repair : Strings.Install;
+        InstallButton.Content = ActionText(_targets.Select(t => t.DidymaVersion).FirstOrDefault(v => v is not null), Setup.PackageVersion());
         UninstallButton.Content = Strings.Uninstall;
         UninstallButton.Visibility = installed ? Visibility.Visible : Visibility.Collapsed;
         Show(Welcome);
@@ -256,12 +256,21 @@ public partial class MainWindow : Window
         else Bar.Width = width;
     }
 
+    /// <summary>Install, Update to 1.2.0, Repair or Go back to 1.0.0, by the version installed against the one inside.</summary>
+    internal static string ActionText(string? installed, string package)
+    {
+        if (installed is null) return Strings.Install;
+        if (!Version.TryParse(installed, out var have) || !Version.TryParse(package, out var bring)) return Strings.Repair;
+        var order = have.CompareTo(bring);
+        return order < 0 ? string.Format(Strings.Update, package) : order > 0 ? string.Format(Strings.Downgrade, package) : Strings.Repair;
+    }
+
     private static UIElement Chip(SsmsInstall ssms)
     {
         var text = new TextBlock { FontSize = 12.5, Foreground = new SolidColorBrush(Ink) };
         text.Inlines.Add(new System.Windows.Documents.Run("● ") { Foreground = new SolidColorBrush(ssms.HasDidyma ? Gold : Violet) });
         text.Inlines.Add(new System.Windows.Documents.Run(ssms.Label));
-        if (ssms.HasDidyma) text.Inlines.Add(new System.Windows.Documents.Run("  ·  " + Strings.Installed) { Foreground = new SolidColorBrush(Gold) });
+        if (ssms.HasDidyma) text.Inlines.Add(new System.Windows.Documents.Run("  ·  " + string.Format(Strings.Installed, ssms.DidymaVersion)) { Foreground = new SolidColorBrush(Gold) });
         return new Border
         {
             Child = text,

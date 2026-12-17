@@ -12,14 +12,26 @@ namespace Didyma.Installer;
 /// <summary>One SSMS 22 installation: its Common7\IDE folder, version, channel and VSIX instance id.</summary>
 internal sealed record SsmsInstall(string IdeDir, string Version, string Channel, string InstanceId)
 {
-    public string Label => $"SSMS {Version} · {Channel}";
+    /// <summary>"SSMS 22.1", with the channel when it is not Release: short enough to sit beside Update to 1.2.0.</summary>
+    public string Label => "SSMS " + string.Join(".", Version.Split('.').Take(2)) + (Channel == "Release" ? "" : " · " + Channel);
 
     public string Installer => Path.Combine(IdeDir, "VSIXInstaller.exe");
 
-    /// <summary>Per-user extensions land in %LOCALAPPDATA%\Microsoft\SSMS\22.0_&lt;id&gt;\Extensions\&lt;random&gt;.</summary>
-    public bool HasDidyma =>
-        Directory.Exists(ExtensionsDir) &&
-        Directory.EnumerateFiles(ExtensionsDir, "Didyma.Ssms.dll", SearchOption.AllDirectories).Any();
+    public bool HasDidyma => DidymaVersion is not null;
+
+    /// <summary>
+    /// The version of Didyma this SSMS has, from its installed manifest; null when it has none. Per-user
+    /// extensions land in %LOCALAPPDATA%\Microsoft\SSMS\22.0_&lt;id&gt;\Extensions\&lt;random&gt;.
+    /// </summary>
+    public string? DidymaVersion => _didymaVersion ??= Directory.Exists(ExtensionsDir)
+        ? Directory.EnumerateFiles(ExtensionsDir, "extension.vsixmanifest", SearchOption.AllDirectories)
+            .Select(file => Regex.Match(File.ReadAllText(file), "<Identity [^>]*Id=\"" + Regex.Escape(Setup.ExtensionId) + "\"[^>]*Version=\"([^\"]+)\""))
+            .Where(match => match.Success)
+            .Select(match => match.Groups[1].Value)
+            .FirstOrDefault()
+        : null;
+
+    private string? _didymaVersion;
 
     private string ExtensionsDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "SSMS", "22.0_" + InstanceId, "Extensions");

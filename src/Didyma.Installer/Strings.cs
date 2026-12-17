@@ -5,19 +5,21 @@ internal static class Strings
 {
     public const string Tagline = "Knows your query before you finish it.";
     public const string Lead = "Open-source SQL completion for SQL Server Management Studio 22.";
-    public const string PerUser = "For your Windows user only · no administrator rights";
+    public const string PerUser = "For your Windows user only · no admin rights";
     public const string DemoName = "A short demo of Didyma completing a query as it is typed";
     public static readonly string[] DemoCaptions =
     {
-        "Initials find the table: soh → SalesOrderHeader, alias included.",
+        "Initials find the table: flg → FlightLeg, alias included.",
         "After JOIN, whole joins are ready, ON clause and all.",
         "Tab on * writes out every column.",
     };
     public const string DemoTabHint = "write the {0} columns";
     public const string Install = "Install";
     public const string Repair = "Repair";
+    public const string Update = "Update to {0}";
+    public const string Downgrade = "Go back to {0}";
     public const string Uninstall = "Uninstall";
-    public const string Installed = "installed";
+    public const string Installed = "{0} installed";
     public const string NoSsmsTitle = "SSMS 22 was not found";
     public const string NoSsmsText = "Didyma is for SQL Server Management Studio 22. Install SSMS 22 first, then run this program again.";
     public const string WaitTitle = "SSMS is open";
