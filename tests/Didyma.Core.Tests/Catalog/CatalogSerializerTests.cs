@@ -18,10 +18,12 @@ public class CatalogSerializerTests
                 {
                     new ColumnInfo("Id", "INT", false, true, true),
                     new ColumnInfo("Version", "TIMESTAMP", false, false, false, Insertable: false),
-                    new ColumnInfo("Note", "NVARCHAR(MAX)", true, false, false),
-                }))
+                    new ColumnInfo("Note", "NVARCHAR(MAX)", true, false, false, Description: "Free text from the customer."),
+                    new ColumnInfo("Email", "NVARCHAR(200)", true, false, false, Classification: new Classification("Confidential", "Contact Info", 20)),
+                    new ColumnInfo("Phone", "VARCHAR(30)", true, false, false, Description: "Mobile first.", Classification: new Classification(null, "Contact Info", null)),
+                }, Owner: "sales_owner", Description: "One row per order line."))
                 .Append(new DbObject("dbo", "GetOrders", ObjectKind.Procedure, new ColumnInfo[0], null,
-                    new[] { new ParameterInfo("@From", "DATE", false), new ParameterInfo("@Total", "MONEY", true) }))
+                    new[] { new ParameterInfo("@From", "DATE", false, "First day, inclusive."), new ParameterInfo("@Total", "MONEY", true) }, "dbo"))
                 .ToList(),
             JoinSuggesterTests.Shop().ForeignKeys);
 
@@ -50,6 +52,7 @@ public class CatalogSerializerTests
     [InlineData(new byte[] { 9, 0, 0, 0 })]
     [InlineData(new byte[] { 1, 0, 0, 0, 3 })]
     [InlineData(new byte[] { 2, 0, 0, 0, 3 })]
+    [InlineData(new byte[] { 3, 0, 0, 0, 3 })]
     public void Unreadable_or_older_files_read_as_null(byte[] bytes) => Assert.Null(CatalogSerializer.Read(new MemoryStream(bytes)));
 
     [Fact]

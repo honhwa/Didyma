@@ -90,6 +90,63 @@ EXEC('CREATE FUNCTION dbo.PriceOf (@ProductId INT) RETURNS DECIMAL(18,2) AS BEGI
         }
     }
 
+    [Fact]
+    public async Task Loads_descriptions_owners_classifications_and_indexes()
+    {
+        const string db = "DidymaTest Owner's Catalog"; // the quote proves the classification query's literals are escaped
+        using var connection = await OpenOrNullAsync();
+        if (connection is null) return;
+
+        var drop = $"IF DB_ID(N'{db.Replace("'", "''")}') IS NOT NULL BEGIN ALTER DATABASE [{db}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{db}]; END;";
+        await ExecAsync(connection, drop + $" CREATE DATABASE [{db}];");
+        try
+        {
+            await ExecAsync(connection, $@"USE [{db}];
+CREATE USER Auditor WITHOUT LOGIN;
+EXEC('CREATE SCHEMA crm AUTHORIZATION Auditor');
+CREATE TABLE crm.Leads (LeadId INT PRIMARY KEY);
+CREATE TABLE dbo.Customers (CustomerId INT IDENTITY CONSTRAINT PK_Customers PRIMARY KEY, Email NVARCHAR(200) NULL, Phone VARCHAR(30) NULL, Region INT NOT NULL, Notes NVARCHAR(MAX) NULL);
+CREATE INDEX IX_Customers_Region ON dbo.Customers (Region DESC, CustomerId) INCLUDE (Email, Phone);
+CREATE UNIQUE INDEX UX_Customers_Email ON dbo.Customers (Email) WHERE Email IS NOT NULL;
+EXEC sys.sp_addextendedproperty N'MS_Description', N'  People who buy from the shop. ', N'SCHEMA', N'dbo', N'TABLE', N'Customers';
+EXEC sys.sp_addextendedproperty N'MS_Description', N'Where invoices go.', N'SCHEMA', N'dbo', N'TABLE', N'Customers', N'COLUMN', N'Email';
+DECLARE @long NVARCHAR(1000) = REPLICATE(N'word ', 150);
+EXEC sys.sp_addextendedproperty N'MS_Description', @long, N'SCHEMA', N'dbo', N'TABLE', N'Customers', N'COLUMN', N'Notes';
+ADD SENSITIVITY CLASSIFICATION TO dbo.Customers.Email WITH (LABEL = 'Confidential', INFORMATION_TYPE = 'Contact Info', RANK = HIGH);
+EXEC('CREATE PROCEDURE dbo.FindCustomer @Email NVARCHAR(200) AS SELECT 1');
+EXEC sys.sp_addextendedproperty N'MS_Description', N'Find a customer by email.', N'SCHEMA', N'dbo', N'PROCEDURE', N'FindCustomer';
+EXEC sys.sp_addextendedproperty N'MS_Description', N'Matched exactly.', N'SCHEMA', N'dbo', N'PROCEDURE', N'FindCustomer', N'PARAMETER', N'@Email';");
+
+            var catalog = await CatalogLoader.LoadDatabaseAsync(connection, db, CancellationToken.None);
+
+            var customers = catalog.Find("dbo", "Customers")!;
+            Assert.Equal("People who buy from the shop.", customers.Description);
+            Assert.Equal("dbo", customers.Owner);
+            Assert.Equal("Auditor", catalog.Find("crm", "Leads")!.Owner);
+            var email = customers.Columns.Single(c => c.Name == "Email");
+            Assert.Equal("Where invoices go.", email.Description);
+            Assert.Equal(new Classification("Confidential", "Contact Info", 30), email.Classification);
+            Assert.Null(customers.Columns.Single(c => c.Name == "Phone").Classification);
+            var notes = customers.Columns.Single(c => c.Name == "Notes").Description!;
+            Assert.True(notes.Length <= CatalogText.MaxDescription && notes.EndsWith("…", StringComparison.Ordinal), notes);
+
+            var procedure = catalog.Find("dbo", "FindCustomer")!;
+            Assert.Equal("Find a customer by email.", procedure.Description);
+            Assert.Equal(new ParameterInfo("@Email", "NVARCHAR(200)", false, "Matched exactly."), Assert.Single(procedure.Parameters!));
+
+            var indexes = await CatalogLoader.LoadIndexesAsync(connection, db, "dbo", "Customers", CancellationToken.None);
+            Assert.Equal(new[] { "PK_Customers", "IX_Customers_Region", "UX_Customers_Email" }, indexes.Select(i => i.Name));
+            Assert.Equal("CLUSTERED PRIMARY KEY (CustomerId)", indexes[0].Definition);
+            Assert.Equal("NONCLUSTERED (Region DESC, CustomerId) INCLUDE (Email, Phone)", indexes[1].Definition);
+            Assert.Equal("UNIQUE NONCLUSTERED (Email) WHERE ([Email] IS NOT NULL)", indexes[2].Definition);
+            Assert.Empty(await CatalogLoader.LoadIndexesAsync(connection, db, "dbo", "NoSuchTable", CancellationToken.None));
+        }
+        finally
+        {
+            await ExecAsync(connection, "USE master; " + drop);
+        }
+    }
+
     private async Task<SqlConnection?> OpenOrNullAsync()
     {
         var connection = new SqlConnection(Server);

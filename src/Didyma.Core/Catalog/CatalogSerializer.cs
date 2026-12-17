@@ -12,7 +12,7 @@ namespace Didyma.Core.Catalog;
 /// </summary>
 public static class CatalogSerializer
 {
-    private const int Format = 2;
+    private const int Format = 3;
 
     public static void Write(Stream stream, DatabaseCatalog catalog)
     {
@@ -26,12 +26,22 @@ public static class CatalogSerializer
             w.Write(o.Name);
             w.Write((byte)o.Kind);
             w.Write(o.RowCount ?? -1);
+            WriteOptional(w, o.Owner);
+            WriteOptional(w, o.Description);
             w.Write(o.Columns.Count);
             foreach (var c in o.Columns)
             {
                 w.Write(c.Name);
                 w.Write(c.Type);
                 w.Write((byte)((c.Nullable ? 1 : 0) | (c.Identity ? 2 : 0) | (c.PrimaryKey ? 4 : 0) | (c.Insertable ? 8 : 0)));
+                WriteOptional(w, c.Description);
+                w.Write(c.Classification is not null);
+                if (c.Classification is { } classification)
+                {
+                    WriteOptional(w, classification.Label);
+                    WriteOptional(w, classification.InformationType);
+                    w.Write(classification.Rank ?? -1);
+                }
             }
 
             w.Write(o.Parameters?.Count ?? -1);
@@ -40,6 +50,7 @@ public static class CatalogSerializer
                 w.Write(p.Name);
                 w.Write(p.Type);
                 w.Write(p.Output);
+                WriteOptional(w, p.Description);
             }
         }
 
@@ -74,23 +85,27 @@ public static class CatalogSerializer
                 var objectName = r.ReadString();
                 var kind = (ObjectKind)r.ReadByte();
                 var rows = r.ReadInt64();
+                var owner = ReadOptional(r) is { } ownerName ? string.Intern(ownerName) : null;
+                var description = ReadOptional(r);
                 var columns = new ColumnInfo[r.ReadInt32()];
                 for (var c = 0; c < columns.Length; c++)
                 {
                     var columnName = r.ReadString();
                     var type = r.ReadString();
                     var flags = r.ReadByte();
-                    columns[c] = new ColumnInfo(columnName, type, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0);
+                    var columnDescription = ReadOptional(r);
+                    var classification = r.ReadBoolean() ? new Classification(ReadOptional(r), ReadOptional(r), r.ReadInt32() is var rank and >= 0 ? rank : null) : null;
+                    columns[c] = new ColumnInfo(columnName, type, (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 8) != 0, columnDescription, classification);
                 }
 
                 var parameterCount = r.ReadInt32();
                 var parameters = parameterCount < 0 ? null : new ParameterInfo[parameterCount];
                 for (var p = 0; p < parameterCount; p++)
                 {
-                    parameters![p] = new ParameterInfo(r.ReadString(), r.ReadString(), r.ReadBoolean());
+                    parameters![p] = new ParameterInfo(r.ReadString(), r.ReadString(), r.ReadBoolean(), ReadOptional(r));
                 }
 
-                objects[i] = new DbObject(schema, objectName, kind, columns, rows < 0 ? null : rows, parameters);
+                objects[i] = new DbObject(schema, objectName, kind, columns, rows < 0 ? null : rows, parameters, owner, description);
             }
 
             var foreignKeys = new List<ForeignKey>();
@@ -116,6 +131,14 @@ public static class CatalogSerializer
             return null;
         }
     }
+
+    private static void WriteOptional(BinaryWriter w, string? text)
+    {
+        w.Write(text is not null);
+        if (text is not null) w.Write(text);
+    }
+
+    private static string? ReadOptional(BinaryReader r) => r.ReadBoolean() ? r.ReadString() : null;
 
     /// <summary>A file name for any database or server name: hex of its UTF-8 bytes, case-folded.</summary>
     public static string FileNameFor(string name)
