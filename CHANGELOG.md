@@ -10,6 +10,15 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
+## 1.0.1 - 2026-12-17
+
+### Fixed
+
+- The key, index and classification icons in the completion list and its info box were drawn dark
+  on a dark theme and could not be seen.
+- The aggregates bar under the results is easier to read: values in the text colour at steady places, the accent
+  colour only under the mouse, and no logo.
+
 ## 1.0.0 - 2026-12-17
 
 The first stable release: the version numbers now follow the rules above.
