@@ -57,6 +57,16 @@ internal sealed class GridSelection
         return captured.Count == 0 ? null : new GridSelection(storage, captured);
     }
 
+    /// <summary>Every row of the grid as it is now and every column in display order; null when the grid is not a results grid.</summary>
+    public static GridSelection? Whole(GridControl grid, GridInternals internals)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var storage = grid.GridStorage;
+        if (!internals.ResultSet.IsInstanceOfType(storage)) return null;
+        var columns = Enumerable.Range(0, grid.ColumnsNumber).Select(grid.GetStorageColumnIndexByUIIndex).Where(column => column > 0).ToArray();
+        return new GridSelection(storage, new List<Block> { new(0, storage.NumRows() - 1, columns, columns.Select(c => internals.TypeName(storage, c)).ToArray()) });
+    }
+
     /// <summary>Each selected cell's text (null or "NULL" for NULL) and SQL type, block by block, row by row.</summary>
     // shortcut: overlapping blocks (Ctrl+click on a selected cell) yield their shared cells twice; dedupe if users notice.
     public IEnumerable<(string? Text, string? SqlType)> Cells()
@@ -75,19 +85,24 @@ internal sealed class GridSelection
 
     public bool IsSingleCell => _blocks.Count == 1 && _blocks[0].Top == _blocks[0].Bottom && _blocks[0].Columns.Length == 1;
 
+    /// <summary>Rows in <see cref="ReadTable"/>'s table.</summary>
+    public long RowCount => RowRanges().Sum(range => range.Bottom - range.Top + 1);
+
     /// <summary>Cells in <see cref="ReadTable"/>'s table.</summary>
-    public long TableCellCount => RowRanges().Sum(range => range.Bottom - range.Top + 1) * TableColumns().Count;
+    public long TableCellCount => RowCount * TableColumns().Count;
 
     /// <summary>
     /// The selection as one table: every selected column in selection order, every selected row in
     /// grid order, with real NULLs as null. For a single block (the usual case) that is exactly the selection.
     /// </summary>
     // shortcut: with several blocks, cells between them that were not selected come along; copy per block if users need it.
-    public ResultTable ReadTable(GridInternals internals)
+    public ResultTable ReadTable(GridInternals internals) => ReadHeader(internals) with { Rows = Rows(internals).ToList() };
+
+    /// <summary><see cref="ReadTable"/>'s rows, each read from the grid when it is asked for, so any row count fits in memory.</summary>
+    public IEnumerable<string?[]> Rows(GridInternals internals)
     {
         var columns = TableColumns();
         var isNull = internals.NullTest(_storage);
-        var rows = new List<string?[]>();
         foreach (var (top, bottom) in RowRanges())
         {
             for (var row = top; row <= bottom; row++)
@@ -99,11 +114,9 @@ internal sealed class GridSelection
                     cells[i] = isNull(row, column) ? null : _storage.GetCellDataAsString(row, column);
                 }
 
-                rows.Add(cells);
+                yield return cells;
             }
         }
-
-        return ReadHeader(internals) with { Rows = rows };
     }
 
     /// <summary>The top-left cell of the first selected block: its text (null for NULL), column name and SQL type.</summary>

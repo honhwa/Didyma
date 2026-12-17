@@ -51,6 +51,9 @@ internal static class PackageIds
     public const int ScriptWhereInToWindowCommandId = 0x0213;
     public const int ScriptWhereRowsToWindowCommandId = 0x0214;
     public const int ViewCellCommandId = 0x0215;
+    /// <summary>Results grid right-click > Didyma > Export to Excel and Send to #temp Table.</summary>
+    public const int ExportToExcelCommandId = 0x0216;
+    public const int SendToTempTableCommandId = 0x0217;
     /// <summary>Didyma > Reopen Closed Tab (Alt+Z) and Recently Closed.</summary>
     public const int ReopenClosedTabCommandId = 0x0300;
     public const int RecentlyClosedCommandId = 0x0301;

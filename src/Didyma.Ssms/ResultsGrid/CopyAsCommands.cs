@@ -75,8 +75,9 @@ internal static class CopyAsCommands
 #pragma warning restore VSTHRD010
     }
 
+    /// <summary>A results grid command, enabled while a results grid has the focus.</summary>
     /// <param name="run">Called on the UI thread, where menu commands run.</param>
-    private static void Add(IMenuCommandService commands, int id, Action run)
+    internal static OleMenuCommand Add(IMenuCommandService commands, int id, Action run)
     {
         var command = new OleMenuCommand((_, _) =>
         {
@@ -96,6 +97,7 @@ internal static class CopyAsCommands
             ((OleMenuCommand)sender).Enabled = ResultsGridIntegration.FocusedGrid() is not null;
         };
         commands.AddCommand(command);
+        return command;
     }
 
     private static GridSelection? Capture()
@@ -207,12 +209,12 @@ internal static class CopyAsCommands
         }
     }
 
-    private static void Status(string text)
+    internal static void Status(string text)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         (Package.GetGlobalService(typeof(SVsStatusbar)) as IVsStatusbar)?.SetText($"{PackageIds.DisplayName}: {text}");
     }
 
-    private static void Message(AsyncPackage package, string text) =>
-        VsShellUtilities.ShowMessageBox(package, text, PackageIds.DisplayName, OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+    internal static void Message(IServiceProvider services, string text) =>
+        VsShellUtilities.ShowMessageBox(services, text, PackageIds.DisplayName, OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
 }

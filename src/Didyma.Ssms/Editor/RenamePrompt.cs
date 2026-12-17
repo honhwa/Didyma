@@ -10,27 +10,27 @@ using Microsoft.VisualStudio.Text.Editor;
 
 namespace Didyma.Ssms.Editor;
 
-/// <summary>A small box under the caret asking for the new name: Enter renames, Esc or clicking away cancels.</summary>
+/// <summary>A small box under the caret (over SSMS without a view) asking for a name: Enter accepts, Esc or clicking away cancels.</summary>
 internal sealed class RenamePrompt : Window
 {
     private readonly TextBox _box = new() { MinWidth = 220, Padding = new Thickness(4, 2, 4, 2), FontSize = 13 };
     private bool _closing;
 
     /// <summary>The name typed, trimmed; null when cancelled.</summary>
-    public static string? Ask(IWpfTextView view, string current, string title)
+    public static string? Ask(IWpfTextView? view, string current, string title)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         var prompt = new RenamePrompt(view, current, title);
         return prompt.ShowDialog() == true ? prompt._box.Text.Trim() : null;
     }
 
-    private RenamePrompt(IWpfTextView view, string current, string title)
+    private RenamePrompt(IWpfTextView? view, string current, string title)
     {
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         SizeToContent = SizeToContent.WidthAndHeight;
-        Title = "Didyma Rename";
+        Title = PackageIds.DisplayName + " " + title;
         new WindowInteropHelper(this).Owner = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
 
         _box.Text = current;
@@ -46,7 +46,8 @@ internal sealed class RenamePrompt : Window
         frame.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         Content = frame;
 
-        PlaceAtCaret(view);
+        if (view is null) WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        else PlaceAtCaret(view);
         Loaded += (_, _) =>
         {
             _box.Focus();

@@ -56,6 +56,22 @@ internal static class RunWatcher
     /// <summary>How many transactions <paramref name="window"/>'s session left open in its last run; null for none or unknown.</summary>
     public static int? OpenTransactions(object window) => s_windows.TryGetValue(window, out var state) ? state.OpenTransactions : null;
 
+    /// <summary>Whether a run is going on in <paramref name="window"/>.</summary>
+    // shortcut: a window is followed from its first Query.Execute on, so a run started otherwise before that is not seen; read SSMS's own executing flag if that bites.
+    public static bool IsRunning(object window) => s_windows.TryGetValue(window, out var state) && state.StartedUtc is not null;
+
+    /// <summary>The query window's own open connection, its session; null when it has none or this SSMS hides it.</summary>
+    public static SqlConnection? Connection(object window)
+    {
+        if (s_internals is null && !s_off && ResultsGrid.GridInternals.FindEditorType(window.GetType()) is { } editorType)
+        {
+            s_internals = RunInternals.Resolve(editorType);
+            s_off = s_internals is null;
+        }
+
+        return s_internals?.Connection(window);
+    }
+
     /// <summary>Picks up the active query window, which is the one about to run.</summary>
     private static void Watch()
     {
