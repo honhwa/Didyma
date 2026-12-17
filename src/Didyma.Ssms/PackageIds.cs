@@ -57,4 +57,7 @@ internal static class PackageIds
     public const int NextStatementCommandId = 0x0403;
     public const int ExecuteStatementCommandId = 0x0404;
     public const int RenameCommandId = 0x0405;
+    /// <summary>Didyma > Restore Last Session and Close Unmodified Query Windows.</summary>
+    public const int RestoreLastSessionCommandId = 0x0500;
+    public const int CloseUnmodifiedCommandId = 0x0501;
 }

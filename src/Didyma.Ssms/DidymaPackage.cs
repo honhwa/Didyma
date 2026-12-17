@@ -116,6 +116,12 @@ public sealed class DidymaPackage : AsyncPackage
         Register("Recently Closed", () => commands.AddCommand(new MenuCommand((_, _) => ClosedTabsWindow.ShowList(),
             new CommandID(PackageIds.CommandSet, PackageIds.RecentlyClosedCommandId))));
 
+        Register("Restore Last Session", () => commands.AddCommand(new MenuCommand((_, _) => Sessions.SessionKeeper.RestoreLastSession(),
+            new CommandID(PackageIds.CommandSet, PackageIds.RestoreLastSessionCommandId))));
+
+        Register("Close Unmodified Query Windows", () => commands.AddCommand(new MenuCommand((_, _) => Sessions.CloseUnmodifiedCommand.Run(),
+            new CommandID(PackageIds.CommandSet, PackageIds.CloseUnmodifiedCommandId))));
+
         Register("run watcher", () =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
