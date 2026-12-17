@@ -219,6 +219,8 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
         chrome.SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
         chrome.SetResourceReference(TextElement.FontFamilyProperty, VsFonts.EnvironmentFontFamilyKey);
         chrome.SetResourceReference(TextElement.FontSizeProperty, VsFonts.EnvironmentFontSizeKey);
+        // Monochrome icons (key, index, tag) are drawn dark unless told the background, which leaves them unseen in a dark theme.
+        chrome.SetResourceReference(ImageThemingUtilities.ImageBackgroundColorProperty, EnvironmentColors.ToolWindowBackgroundColorKey);
         return chrome;
     }
 
