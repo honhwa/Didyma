@@ -94,14 +94,7 @@ internal sealed class AggregatesBar
 
     private UIElement Chrome()
     {
-        var mark = Brand.Mark(12);
-        mark.Margin = new Thickness(0, 0, 8, 0);
-        mark.VerticalAlignment = VerticalAlignment.Center;
-        var row = new DockPanel { LastChildFill = true };
-        row.Children.Add(mark);
-        row.Children.Add(_items);
-
-        var chrome = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(6, 0, 6, 0), Child = row, Focusable = false };
+        var chrome = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(8, 0, 8, 0), Child = _items, Focusable = false };
         chrome.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         chrome.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         chrome.SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
@@ -144,18 +137,15 @@ internal sealed class AggregatesBar
 
     private void Add(string label, string value)
     {
-        var text = new TextBlock
-        {
-            Text = value,
-            FontWeight = FontWeights.Bold,
-            Foreground = Brand.AccentBrush,
-            Cursor = Cursors.Hand,
-            ToolTip = "Click to copy",
-        };
+        var text = new TextBlock { Text = value, FontWeight = FontWeights.SemiBold, Cursor = Cursors.Hand, ToolTip = "Click to copy" };
+        // The value stays in the text colour; the accent and an underline on hover say it can be clicked.
+        text.MouseEnter += (_, _) => { text.Foreground = Brand.AccentBrush; text.TextDecorations = TextDecorations.Underline; };
+        text.MouseLeave += (_, _) => { text.ClearValue(TextBlock.ForegroundProperty); text.TextDecorations = null; };
         text.MouseLeftButtonUp += (_, _) => Copy(value);
 
-        var item = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Center };
-        item.Children.Add(new TextBlock { Text = label + ": ", Opacity = 0.65 });
+        // A minimum width per item, so the values keep their places while a selection grows.
+        var item = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 0), MinWidth = 76, VerticalAlignment = VerticalAlignment.Center };
+        item.Children.Add(new TextBlock { Text = label + ":", Opacity = 0.6, Margin = new Thickness(0, 0, 6, 0) });
         item.Children.Add(text);
         _items.Children.Add(item);
     }
