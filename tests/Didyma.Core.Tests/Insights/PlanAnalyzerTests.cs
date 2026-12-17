@@ -59,6 +59,24 @@ public class PlanAnalyzerTests
     }
 
     [Fact]
+    public void A_heap_run_of_two_statements_its_rid_lookup_and_its_table_scan()
+    {
+        // STATISTICS XML returns one document per statement; SSMS shows them as Query 1 and Query 2.
+        var analysis = PlanAnalyzer.Analyze(new[] { Sample("rid-lookup-actual.sqlplan"), Sample("table-scan-actual.sqlplan") }, CultureInfo.InvariantCulture);
+
+        Assert.True(analysis.IsActual);
+        Assert.Equal(new[] { "SELECT [ShiftId],[Notes] FROM [dbo].[CrewShift] WHERE [CrewCode]=@1", "SELECT COUNT(*) FROM [dbo].[CrewShift] WHERE [Base]=@1" }, analysis.Statements);
+        var lookup = Assert.Single(analysis.Findings, f => f.Kind == FindingKind.Lookup);
+        Assert.Equal((1, 4, "RID Lookup on dbo.CrewShift, 50 executions"), (lookup.Statement, lookup.NodeId!.Value, lookup.Title));
+        Assert.Equal("Add ShiftId, Notes to the INCLUDE list of [IX_CrewShift_CrewCode] so the seek covers the query without a lookup per row.", lookup.Advice);
+
+        var scan = Assert.Single(analysis.Findings, f => f.Kind == FindingKind.Scan);
+        Assert.Equal((2, 2, "Table Scan of dbo.CrewShift reads 150,000 rows"), (scan.Statement, scan.NodeId!.Value, scan.Title));
+        Assert.Equal("CREATE NONCLUSTERED INDEX [IX_CrewShift_Base] ON [InsightsScratch].[dbo].[CrewShift] ([Base]);",
+            Assert.Single(analysis.Findings, f => f.Kind == FindingKind.MissingIndex).Fix);
+    }
+
+    [Fact]
     public void A_sort_spill_and_the_estimate_behind_it()
     {
         var analysis = Analyze("sort-spill-actual.sqlplan");

@@ -95,6 +95,10 @@ internal static class AnalyzePlanCommand
                 });
                 request = new InsightsRequest("Estimated plan (Analyze Plan)", PlanAnalyzer.Analyze(plans), null);
             }
+            catch (SqlException ex) when (ex.Number == 262)
+            {
+                request = new InsightsRequest("Analyze Plan", null, null, $"{ex.Message} Seeing a plan takes the SHOWPLAN permission in that database.");
+            }
             catch (SqlException ex)
             {
                 request = new InsightsRequest("Analyze Plan", null, null,
