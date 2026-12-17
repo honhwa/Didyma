@@ -21,6 +21,9 @@ internal static class PackageIds
     public const int OptionsCommandId = 0x0104;
     public const int UnwrapExecuteSqlCommandId = 0x0105;
     public const int GoToDefinitionCommandId = 0x0106;
+    public const int AddSemicolonsCommandId = 0x0107;
+    public const int FormatStatementCommandId = 0x0108;
+    public const int ExpandWildcardsCommandId = 0x0109;
 
     /// <summary>Results grid right-click > Didyma > Copy as.</summary>
     public const int CopyAsCsvCommandId = 0x0200;

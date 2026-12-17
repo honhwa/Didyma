@@ -73,6 +73,15 @@ public sealed class DidymaPackage : AsyncPackage
         Register("Unwrap sp_executesql", () => commands.AddCommand(new MenuCommand((_, _) => Refactoring.UnwrapCommand.Run(),
             new CommandID(PackageIds.CommandSet, PackageIds.UnwrapExecuteSqlCommandId))));
 
+        Register("Format Current Statement", () => commands.AddCommand(new MenuCommand((_, _) => Refactoring.ScriptCommands.FormatStatement(),
+            new CommandID(PackageIds.CommandSet, PackageIds.FormatStatementCommandId))));
+
+        Register("Expand All Wildcards", () => commands.AddCommand(new MenuCommand((_, _) => Refactoring.ScriptCommands.ExpandWildcards(),
+            new CommandID(PackageIds.CommandSet, PackageIds.ExpandWildcardsCommandId))));
+
+        Register("Add Missing Semicolons", () => commands.AddCommand(new MenuCommand((_, _) => Refactoring.ScriptCommands.AddSemicolons(),
+            new CommandID(PackageIds.CommandSet, PackageIds.AddSemicolonsCommandId))));
+
         Register("Go to Definition", () => commands.AddCommand(new MenuCommand((_, _) => Navigation.GoToDefinitionCommand.Run(JoinableTaskFactory),
             new CommandID(PackageIds.CommandSet, PackageIds.GoToDefinitionCommandId))));
 

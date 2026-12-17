@@ -90,6 +90,24 @@
           <ButtonText>Unwrap sp_executesql</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidDidymaCommandSet" id="FormatStatementCommand" priority="0x0310" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Format Current Statement</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="ExpandWildcardsCommand" priority="0x0320" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Expand All Wildcards</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="AddSemicolonsCommand" priority="0x0330" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Add Missing Semicolons</ButtonText>
+        </Strings>
+      </Button>
       <Button guid="guidDidymaCommandSet" id="QueryHistoryCommand" priority="0x0200" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
         <Strings>
@@ -338,6 +356,9 @@
       <IDSymbol name="OptionsCommand" value="0x0104" />
       <IDSymbol name="UnwrapExecuteSqlCommand" value="0x0105" />
       <IDSymbol name="GoToDefinitionCommand" value="0x0106" />
+      <IDSymbol name="AddSemicolonsCommand" value="0x0107" />
+      <IDSymbol name="FormatStatementCommand" value="0x0108" />
+      <IDSymbol name="ExpandWildcardsCommand" value="0x0109" />
       <IDSymbol name="GridDidymaGroup" value="0x1100" />
       <IDSymbol name="GridDidymaMenu" value="0x1110" />
       <IDSymbol name="GridDidymaMenuGroup" value="0x1120" />
