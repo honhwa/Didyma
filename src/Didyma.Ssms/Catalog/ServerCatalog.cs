@@ -101,6 +101,22 @@ internal sealed class ServerCatalog : ICatalogSource
         Get($"lcol:{server}|{database}|{schema}|{table}", _linked, null,
             (c, t) => CatalogLoader.LoadLinkedColumnsAsync(c, server, database, schema, table, t), NoColumns);
 
+    /// <summary>
+    /// Reads these databases (or, for <see cref="SchemaChanges.DatabaseList"/>, the list of databases)
+    /// again in the background; completion keeps answering from the old ones until the new ones are in.
+    /// </summary>
+    public void Refresh(IEnumerable<string> databases)
+    {
+        foreach (var name in databases)
+        {
+            var key = name == SchemaChanges.DatabaseList ? "dbs" : "db:" + name;
+            _loads[key] = name == SchemaChanges.DatabaseList
+                ? Task.Run(() => LoadAsync(key, _demand, null, CatalogLoader.LoadDatabaseNamesAsync, NoNames))
+                : Task.Run(() => LoadAsync(key, _demand, name, (c, t) => CatalogLoader.LoadDatabaseAsync(c, name, t), Empty(name)));
+            Log.Info($"{_server}: {(key == "dbs" ? "the database list" : name)} changed; reading it again.");
+        }
+    }
+
     /// <summary>Starts reading what a query window will ask for first, before anything is typed.</summary>
     public void Prewarm(string? database)
     {

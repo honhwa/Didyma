@@ -49,6 +49,12 @@ public sealed class DidymaPackage : AsyncPackage
             if (GetGlobalService(typeof(DTE)) is DTE dte) HistoryRecorder.Start(dte);
         });
 
+        Register("catalog refresh after DDL", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Catalog.CatalogRefresher.Start(dte);
+        });
+
         Register("session autosave", () =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();

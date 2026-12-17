@@ -77,7 +77,7 @@ internal static class HistoryRecorder
     }
 
     /// <summary>The query window SSMS is about to run (its document view), or null.</summary>
-    private static object? ActiveEditor()
+    internal static object? ActiveEditor()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         return Package.GetGlobalService(typeof(SVsShellMonitorSelection)) is IVsMonitorSelection selection &&
@@ -88,18 +88,25 @@ internal static class HistoryRecorder
             : null;
     }
 
+    /// <summary>What Query.Execute is about to run: the selection, or else the whole window; null when blank.</summary>
+    internal static string? ExecutedText(DTE dte)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (dte.ActiveDocument?.Object("TextDocument") is not TextDocument document) return null;
+        var selection = (document.Selection as TextSelection)?.Text;
+        var text = string.IsNullOrWhiteSpace(selection)
+            ? document.StartPoint.CreateEditPoint().GetText(document.EndPoint)
+            : selection!;
+        return string.IsNullOrWhiteSpace(text) ? null : text;
+    }
+
     private static void Record(DTE dte)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
             if (!Options.UserSettings.Current.RecordHistory) return;
-            if (dte.ActiveDocument?.Object("TextDocument") is not TextDocument document) return;
-            var selection = (document.Selection as TextSelection)?.Text;
-            var text = string.IsNullOrWhiteSpace(selection)
-                ? document.StartPoint.CreateEditPoint().GetText(document.EndPoint)
-                : selection!;
-            if (string.IsNullOrWhiteSpace(text)) return;
+            if (ExecutedText(dte) is not { } text) return;
 
             var window = ActiveConnection.Describe();
             var entry = new HistoryEntry(DateTime.UtcNow, window?.Server ?? "", window?.Database ?? "", window?.Login ?? "", text.Trim(),
