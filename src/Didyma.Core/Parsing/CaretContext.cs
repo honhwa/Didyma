@@ -36,6 +36,9 @@ public enum ClauseKind
 
     /// <summary>Inside OPTION (...): the query hints.</summary>
     QueryHint,
+
+    /// <summary>A value from a fixed list: SERVERPROPERTY('|') and the other property names, AT TIME ZONE '|', USE HINT ('|'), DBCC |.</summary>
+    ValueList,
 }
 
 /// <param name="Name">The procedure's name as written: [database.][schema.]name.</param>
@@ -65,6 +68,7 @@ public sealed record TableRef(string? Server, string? Database, string? Schema, 
 /// <param name="Exec">The EXEC statement the caret is in, after its procedure name.</param>
 /// <param name="GroupBy">Right after GROUP BY: the select list's expressions that are not aggregates, to group by all of them at once.</param>
 /// <param name="Values">Inside a row of INSERT ... VALUES: the target, its written column list if any, and which value the caret is on.</param>
+/// <param name="ValueList">With <see cref="ClauseKind.ValueList"/>: which list, a key of <see cref="Functions.ValueLists"/>.</param>
 public sealed record CaretContext(
     ClauseKind Clause,
     IReadOnlyList<string> Qualifiers,
@@ -82,7 +86,8 @@ public sealed record CaretContext(
     FunctionCall? Call = null,
     ExecCall? Exec = null,
     IReadOnlyList<string>? GroupBy = null,
-    ValuesRow? Values = null);
+    ValuesRow? Values = null,
+    string? ValueList = null);
 
 /// <param name="Columns">The column list written after the table, or null when the INSERT names none (all columns, in table order).</param>
 public sealed record ValuesRow(TableRef Target, IReadOnlyList<string>? Columns, int Argument);

@@ -24,6 +24,7 @@ public enum CandidateKind
     DatePart,
     DataType,
     Variable,
+    Value,
     Loading,
 }
 

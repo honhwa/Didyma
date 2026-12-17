@@ -65,7 +65,8 @@ internal sealed class SqlCompletionSource : IAsyncCompletionSource
             }
 
             var typed = trigger.Reason == CompletionTriggerReason.Insertion ? trigger.Character : '\0';
-            if (typed != '\0' && !(char.IsLetterOrDigit(typed) || typed is '_' or '.' or ' ' or '[' or '#' or '(' or '@'))
+            // A quote opens the list only where the analyzer finds a value list in it: SERVERPROPERTY('.
+            if (typed != '\0' && !(char.IsLetterOrDigit(typed) || typed is '_' or '.' or ' ' or '[' or '#' or '(' or '@' or '\''))
             {
                 return CompletionStartData.DoesNotParticipateInCompletion;
             }
@@ -91,7 +92,7 @@ internal sealed class SqlCompletionSource : IAsyncCompletionSource
             _invoked = invoked;
             _connection = ActiveConnection.Capture();
             // Without a connection: snippets, keywords, hints, functions and types still work.
-            if (_connection is null && !statement && context.Clause is not (ClauseKind.TableHint or ClauseKind.QueryHint or ClauseKind.AfterTable or ClauseKind.Column or ClauseKind.DataType or ClauseKind.Variable or ClauseKind.Procedure))
+            if (_connection is null && !statement && context.Clause is not (ClauseKind.TableHint or ClauseKind.QueryHint or ClauseKind.AfterTable or ClauseKind.Column or ClauseKind.DataType or ClauseKind.Variable or ClauseKind.Procedure or ClauseKind.ValueList))
             {
                 return CompletionStartData.DoesNotParticipateInCompletion;
             }
@@ -140,10 +141,10 @@ internal sealed class SqlCompletionSource : IAsyncCompletionSource
         return true;
     }
 
-    /// <summary>A space opens the list only straight after FROM, JOIN, USE and the like, never mid-expression.</summary>
+    /// <summary>A space opens the list only straight after FROM, JOIN, USE, DBCC and the like, never mid-expression.</summary>
     private static bool OpensOnSpace(CaretContext context) =>
         context.Prefix.Length == 0 && context.Qualifiers.Count == 0 &&
-        context.Clause is ClauseKind.TableSource or ClauseKind.Join or ClauseKind.Database or ClauseKind.Procedure;
+        context.Clause is ClauseKind.TableSource or ClauseKind.Join or ClauseKind.Database or ClauseKind.Procedure or ClauseKind.ValueList;
 
     public async Task<CompletionContext> GetCompletionContextAsync(IAsyncCompletionSession session, CompletionTrigger trigger,
         SnapshotPoint triggerLocation, SnapshotSpan applicableToSpan, CancellationToken token)
@@ -265,7 +266,7 @@ internal sealed class SqlCompletionSource : IAsyncCompletionSource
         CandidateKind.Keyword => KnownMonikers.IntellisenseKeyword,
         CandidateKind.Hint => KnownMonikers.Lock,
         CandidateKind.BuiltInFunction => KnownMonikers.MethodPublic,
-        CandidateKind.DatePart => KnownMonikers.EnumerationItemPublic,
+        CandidateKind.DatePart or CandidateKind.Value => KnownMonikers.EnumerationItemPublic,
         CandidateKind.DataType => KnownMonikers.ValueTypePublic,
         CandidateKind.Variable => KnownMonikers.LocalVariable,
         _ => KnownMonikers.Table,
