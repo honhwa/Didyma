@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.Composition;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Threading;
 using Microsoft.VisualStudio.Utilities;
+using Didyma.Core.Catalog;
 using Didyma.Core.Completion;
 using Didyma.Core.Navigation;
 using Didyma.Ssms.Catalog;
@@ -26,11 +28,14 @@ internal sealed class SqlQuickInfoSourceProvider : IAsyncQuickInfoSourceProvider
 }
 
 /// <summary>
-/// Hovering a table or alias shows its columns, a column its type and table, a built-in function
-/// its signature, an @variable its declared type. Only what is already loaded: never waits on the server.
+/// Hovering a table or alias shows its columns and indexes, a column its type, table, description and
+/// classification, a built-in function its signature, an @variable its declared type. Only what is
+/// already loaded, except a table's indexes, which are waited for a second at most the first time.
 /// </summary>
 internal sealed class SqlQuickInfoSource : IAsyncQuickInfoSource
 {
+    private static readonly TimeSpan IndexWait = TimeSpan.FromSeconds(1);
+
     private readonly ITextBuffer _buffer;
 
     public SqlQuickInfoSource(ITextBuffer buffer) => _buffer = buffer;
@@ -48,9 +53,17 @@ internal sealed class SqlQuickInfoSource : IAsyncQuickInfoSource
             var info = SymbolFinder.At(point.Snapshot.GetText(), point.Position, catalog, connection?.Database);
             if (info is null) return null;
 
+            // A table's indexes are read the first time it is shown; a slow server only leaves them out.
+            IReadOnlyList<IndexInfo>? indexes = null;
+            if (info.Table is { } table && (catalog as ServerCatalog)?.IndexesAsync(table) is { } load &&
+                await Task.WhenAny(load, Task.Delay(IndexWait, cancellationToken)) == load)
+            {
+                indexes = await load;
+            }
+
             // The panels are WPF, so they are built on the UI thread.
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
-            var panel = Description.For(Candidate(info));
+            var panel = Description.For(Candidate(info), indexes);
             if (panel is null) return null;
             var span = point.Snapshot.CreateTrackingSpan(info.Span.Start, info.Span.Length, SpanTrackingMode.EdgeInclusive);
             return new QuickInfoItem(span, panel);
@@ -79,7 +92,7 @@ internal sealed class SqlQuickInfoSource : IAsyncQuickInfoSource
         if (info.Column is { } column && info.ColumnOf is { } owner)
         {
             var flags = (column.PrimaryKey ? " PK" : "") + (column.Identity ? " IDENTITY" : "") + (column.Nullable ? " NULL" : " NOT NULL");
-            return new CompletionCandidate($"{owner.Schema}.{owner.Name}.{column.Name}", "", "", CandidateKind.Column, column.Type + flags, null, false, 0);
+            return new CompletionCandidate($"{owner.Schema}.{owner.Name}.{column.Name}", "", "", CandidateKind.Column, column.Type + flags, null, false, 0, Column: column);
         }
 
         return new CompletionCandidate(info.Variable ?? "", "", "", CandidateKind.Keyword, info.VariableType, null, false, 0);

@@ -36,6 +36,7 @@ public enum CandidateKind
 /// <param name="Priority">Order among equally good matches; lower first.</param>
 /// <param name="Snippet">The snippet behind a snippet item, or the text of a function call with its caret position.</param>
 /// <param name="Documentation">Shown beside a function: its signature on the first line, what it does on the next.</param>
+/// <param name="Column">The column behind a column item, for its description and classification.</param>
 public sealed record CompletionCandidate(
     string DisplayText,
     string InsertText,
@@ -46,6 +47,7 @@ public sealed record CompletionCandidate(
     bool Retrigger,
     int Priority,
     Snippets.Snippet? Snippet = null,
-    string? Documentation = null);
+    string? Documentation = null,
+    ColumnInfo? Column = null);
 
 public sealed record CompletionList(CaretContext Context, IReadOnlyList<CompletionCandidate> Items);

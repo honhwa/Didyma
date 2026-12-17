@@ -502,7 +502,8 @@ public static class CompletionEngine
                 var detail = qualify ? table.Qualifier + "  " + column.Type : column.Type;
                 // "S.Barcode = |": the Barcode of the other tables comes first.
                 var matches = _context.Compared is { } compared && Eq(compared.Name, column.Name) && !Eq(compared.Qualifier, table.Qualifier);
-                Items.Add(new CompletionCandidate(column.Name, insert, column.Name, CandidateKind.Column, detail, null, false, matches ? MatchingColumnPriority : ColumnPriority + i));
+                Items.Add(new CompletionCandidate(column.Name, insert, column.Name, CandidateKind.Column, detail, null, false, matches ? MatchingColumnPriority : ColumnPriority + i,
+                    Column: column));
             }
         }
 
