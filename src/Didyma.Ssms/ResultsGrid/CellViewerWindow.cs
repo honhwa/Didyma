@@ -15,6 +15,8 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using Microsoft.VisualStudio.Imaging;
+using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.Web.WebView2.Core;
@@ -48,6 +50,108 @@ internal sealed class CellViewerWindow : Window
     /// <param name="Bytes">A binary value's bytes; null for text.</param>
     private sealed record Cell(string Column, string? Type, bool IsNull, long Length, string Text, CellValueKind Kind, byte[]? Bytes, BinaryFormat Format, BitmapSource? Image, string Note);
 
+    // Flat buttons in the theme's text colour: a faint fill that deepens under the mouse, the accent for
+    // the chosen view and for Save. Tints come from the text colour, so they suit dark and light themes.
+    private const string StylesXaml = @"
+<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+                    xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>
+  <Style x:Key='Action' TargetType='ButtonBase'>
+    <Setter Property='Foreground' Value='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Window}}' />
+    <Setter Property='Padding' Value='12,5,12,5' />
+    <Setter Property='Margin' Value='6,0,0,0' />
+    <Setter Property='Cursor' Value='Hand' />
+    <Setter Property='FocusVisualStyle' Value='{x:Null}' />
+    <Setter Property='Template'>
+      <Setter.Value>
+        <ControlTemplate TargetType='ButtonBase'>
+          <Grid>
+            <Border x:Name='Fill' CornerRadius='6' Background='{TemplateBinding Foreground}' Opacity='0.07' />
+            <Border x:Name='Line' CornerRadius='6' BorderThickness='1' BorderBrush='{TemplateBinding Foreground}' Opacity='0.2' />
+            <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='Center' VerticalAlignment='Center' />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property='IsMouseOver' Value='True'>
+              <Setter TargetName='Fill' Property='Opacity' Value='0.15' />
+              <Setter TargetName='Line' Property='Opacity' Value='0.4' />
+            </Trigger>
+            <Trigger Property='IsPressed' Value='True'>
+              <Setter TargetName='Fill' Property='Opacity' Value='0.24' />
+            </Trigger>
+            <Trigger Property='IsKeyboardFocused' Value='True'>
+              <Setter TargetName='Line' Property='BorderBrush' Value='#8C7BFF' />
+              <Setter TargetName='Line' Property='Opacity' Value='1' />
+            </Trigger>
+            <Trigger Property='IsEnabled' Value='False'>
+              <Setter Property='Opacity' Value='0.4' />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key='ActionToggle' TargetType='ToggleButton' BasedOn='{StaticResource Action}'>
+    <Style.Triggers>
+      <Trigger Property='IsChecked' Value='True'>
+        <Setter Property='Foreground' Value='#8C7BFF' />
+      </Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key='Primary' TargetType='Button' BasedOn='{StaticResource Action}'>
+    <Setter Property='Template'>
+      <Setter.Value>
+        <ControlTemplate TargetType='Button'>
+          <Border x:Name='Fill' CornerRadius='6' Background='#8C7BFF' BorderThickness='1' BorderBrush='#8C7BFF'>
+            <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='Center' VerticalAlignment='Center' TextElement.Foreground='White' />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property='IsMouseOver' Value='True'>
+              <Setter TargetName='Fill' Property='Background' Value='#9F91FF' />
+            </Trigger>
+            <Trigger Property='IsPressed' Value='True'>
+              <Setter TargetName='Fill' Property='Background' Value='#7464E8' />
+            </Trigger>
+            <Trigger Property='IsKeyboardFocused' Value='True'>
+              <Setter TargetName='Fill' Property='BorderBrush' Value='#FFC23D' />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <Style x:Key='Segment' TargetType='ToggleButton'>
+    <Setter Property='Foreground' Value='{Binding Foreground, RelativeSource={RelativeSource AncestorType=Window}}' />
+    <Setter Property='Padding' Value='12,4,12,4' />
+    <Setter Property='Cursor' Value='Hand' />
+    <Setter Property='FocusVisualStyle' Value='{x:Null}' />
+    <Setter Property='Template'>
+      <Setter.Value>
+        <ControlTemplate TargetType='ToggleButton'>
+          <Grid>
+            <Border x:Name='Fill' CornerRadius='5' Background='{TemplateBinding Foreground}' Opacity='0' />
+            <ContentPresenter x:Name='Content' Margin='{TemplateBinding Padding}' HorizontalAlignment='Center' VerticalAlignment='Center' />
+          </Grid>
+          <ControlTemplate.Triggers>
+            <Trigger Property='IsMouseOver' Value='True'>
+              <Setter TargetName='Fill' Property='Opacity' Value='0.12' />
+            </Trigger>
+            <Trigger Property='IsChecked' Value='True'>
+              <Setter TargetName='Fill' Property='Background' Value='#8C7BFF' />
+              <Setter TargetName='Fill' Property='Opacity' Value='1' />
+              <Setter TargetName='Content' Property='TextElement.Foreground' Value='White' />
+            </Trigger>
+            <Trigger Property='IsEnabled' Value='False'>
+              <Setter Property='Opacity' Value='0.35' />
+              <Setter Property='Cursor' Value='Arrow' />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+</ResourceDictionary>";
+
+    private static readonly Lazy<ResourceDictionary> Styles = new(() => (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(StylesXaml));
+
     private readonly TextBox _text = new()
     {
         IsReadOnly = true,
@@ -71,7 +175,7 @@ internal sealed class CellViewerWindow : Window
     private readonly Border _pdf = new();
     private readonly UIElement[] _views;
     private readonly ToggleButton[] _viewButtons;
-    private readonly ToggleButton _actualSize = new() { Content = "Actual Size", Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(14, 3, 14, 3), Visibility = Visibility.Collapsed };
+    private readonly ToggleButton _actualSize = new() { Content = Label(KnownMonikers.ZoomOriginalSize, "Actual Size"), Margin = new Thickness(6, 0, 0, 0), Visibility = Visibility.Collapsed };
     private readonly Button _open;
     private readonly TextBlock _info = new() { Margin = new Thickness(10, 8, 10, 6), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _note = new() { Margin = new Thickness(10, 0, 10, 6), Opacity = 0.7, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
@@ -134,9 +238,11 @@ internal sealed class CellViewerWindow : Window
         new WindowInteropHelper(this).Owner = Process.GetCurrentProcess().MainWindowHandle;
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
+        Resources.MergedDictionaries.Add(Styles.Value);
+        _actualSize.Style = (Style)Resources["ActionToggle"];
         _views = new UIElement[] { _text, _hex, _imageScroll, _pdf };
         _viewButtons = new[] { MakeViewButton("Text", View.Text), MakeViewButton("Hex", View.Hex), MakeViewButton("Image", View.Image), MakeViewButton("PDF", View.Pdf) };
-        _open = MakeButton("Open in App", OpenInApp);
+        _open = MakeButton(KnownMonikers.OpenFile, "Open in App", OpenInApp);
         Content = Build();
         PreviewKeyDown += (_, e) =>
         {
@@ -164,19 +270,22 @@ internal sealed class CellViewerWindow : Window
         _imageScroll.Content = _image;
         _actualSize.Click += (_, _) => FitImage(_actualSize.IsChecked != true);
 
-        var viewButtons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 14, 4) };
-        foreach (var button in _viewButtons) viewButtons.Children.Add(button);
+        // The views as one segmented control: the chosen one filled with the accent.
+        var segments = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var button in _viewButtons) segments.Children.Add(button);
+        var viewButtons = new Border { Child = segments, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), Padding = new Thickness(2), Margin = new Thickness(0, 8, 12, 6), VerticalAlignment = VerticalAlignment.Center };
+        viewButtons.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         var header = new DockPanel();
         DockPanel.SetDock(viewButtons, Dock.Right);
         header.Children.Add(viewButtons);
         header.Children.Add(_info);
 
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 14, 10), HorizontalAlignment = HorizontalAlignment.Right };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 12, 12), HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(_actualSize);
         buttons.Children.Add(_open);
-        buttons.Children.Add(MakeButton("Copy", Copy));
-        buttons.Children.Add(MakeButton("Save…", Save));
-        buttons.Children.Add(MakeButton("Close", Close));
+        buttons.Children.Add(MakeButton(KnownMonikers.Copy, "Copy", Copy));
+        buttons.Children.Add(MakeButton(KnownMonikers.Save, "Save…", Save, primary: true));
+        buttons.Children.Add(MakeButton(null, "Close", Close));
         _open.Visibility = Visibility.Collapsed;
 
         var body = new Grid();
@@ -196,20 +305,32 @@ internal sealed class CellViewerWindow : Window
         layout.Children.Add(buttons);
         layout.Children.Add(bodyBorder);
         layout.SetResourceReference(TextElement.FontFamilyProperty, VsFonts.EnvironmentFontFamilyKey);
+        // Lets the button icons follow a dark theme instead of staying dark.
+        layout.SetResourceReference(ImageThemingUtilities.ImageBackgroundColorProperty, EnvironmentColors.ToolWindowBackgroundColorKey);
         ShowView(View.Text);
         return layout;
     }
 
-    private static Button MakeButton(string text, Action click)
+    /// <summary>An icon (when given) and a text, for a button's content.</summary>
+    private static object Label(ImageMoniker? icon, string text)
     {
-        var button = new Button { Content = text, Margin = new Thickness(6, 0, 0, 0), Padding = new Thickness(14, 3, 14, 3) };
+        if (icon is null) return text;
+        var content = new StackPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(new CrispImage { Moniker = icon.Value, Width = 14, Height = 14, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+        return content;
+    }
+
+    private Button MakeButton(ImageMoniker? icon, string text, Action click, bool primary = false)
+    {
+        var button = new Button { Content = Label(primary ? null : icon, text), Style = (Style)Resources[primary ? "Primary" : "Action"] };
         button.Click += (_, _) => click();
         return button;
     }
 
     private ToggleButton MakeViewButton(string text, View view)
     {
-        var button = new ToggleButton { Content = text, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(12, 2, 12, 2), IsEnabled = view == View.Text };
+        var button = new ToggleButton { Content = text, Style = (Style)Resources["Segment"], IsEnabled = view == View.Text };
         button.Click += (_, _) => ShowView(view);
         return button;
     }
