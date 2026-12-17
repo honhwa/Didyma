@@ -61,4 +61,12 @@ public class DidymaSettingsTests
         Assert.Equal(10, DidymaSettings.Parse("AggregatesDecimals=50").AggregatesDecimals);
         Assert.Equal(0, DidymaSettings.Parse("AggregatesDecimals=-1").AggregatesDecimals);
     }
+
+    [Fact]
+    public void Autosave_is_on_every_thirty_seconds_and_never_more_often_than_five()
+    {
+        Assert.True(new DidymaSettings().AutosaveQueries);
+        Assert.Equal(30, new DidymaSettings().AutosaveSeconds);
+        Assert.Equal(5, DidymaSettings.Parse("AutosaveSeconds=1").AutosaveSeconds);
+    }
 }

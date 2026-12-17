@@ -19,6 +19,7 @@ public sealed class DidymaSettings
     private int _listZoom = 100;
     private int _aggregatesDecimals = 6;
     private int _longRunSeconds = 10;
+    private int _autosaveSeconds = 30;
 
     public bool Completion { get; set; } = true;
     public bool OpenOnSpace { get; set; } = true;
@@ -75,6 +76,10 @@ public sealed class DidymaSettings
     public bool HighlightPairs { get; set; } = true;
     public bool HoverInfo { get; set; } = true;
     public bool NamedRegions { get; set; } = true;
+
+    public bool AutosaveQueries { get; set; } = true;
+    public int AutosaveSeconds { get => _autosaveSeconds; set => _autosaveSeconds = Math.Max(5, Math.Min(3600, value)); }
+    public bool OfferRestoreAfterCrash { get; set; } = true;
 
     public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock, AliasRules);
     public TabOptions TabOptions => new(TabStar, TabInsert, TabSnippets, TabExec);

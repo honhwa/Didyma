@@ -62,4 +62,7 @@ internal static class PackageIds
     public const int RenameCommandId = 0x0405;
     /// <summary>Didyma > Pick Columns.</summary>
     public const int PickColumnsCommandId = 0x0600;
+    /// <summary>Didyma > Restore Last Session and Close Unmodified Query Windows.</summary>
+    public const int RestoreLastSessionCommandId = 0x0500;
+    public const int CloseUnmodifiedCommandId = 0x0501;
 }

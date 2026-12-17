@@ -49,6 +49,12 @@ public sealed class DidymaPackage : AsyncPackage
             if (GetGlobalService(typeof(DTE)) is DTE dte) HistoryRecorder.Start(dte);
         });
 
+        Register("session autosave", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Sessions.SessionKeeper.Start(dte, JoinableTaskFactory);
+        });
+
         if (await GetServiceAsync(typeof(IMenuCommandService)) is not OleMenuCommandService commands)
         {
             Log.Error("The menu command service is not available; Didyma commands are off.");
@@ -125,6 +131,12 @@ public sealed class DidymaPackage : AsyncPackage
 
         Register("Recently Closed", () => commands.AddCommand(new MenuCommand((_, _) => ClosedTabsWindow.ShowList(),
             new CommandID(PackageIds.CommandSet, PackageIds.RecentlyClosedCommandId))));
+
+        Register("Restore Last Session", () => commands.AddCommand(new MenuCommand((_, _) => Sessions.SessionKeeper.RestoreLastSession(),
+            new CommandID(PackageIds.CommandSet, PackageIds.RestoreLastSessionCommandId))));
+
+        Register("Close Unmodified Query Windows", () => commands.AddCommand(new MenuCommand((_, _) => Sessions.CloseUnmodifiedCommand.Run(),
+            new CommandID(PackageIds.CommandSet, PackageIds.CloseUnmodifiedCommandId))));
 
         Register("run watcher", () =>
         {

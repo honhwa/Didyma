@@ -69,6 +69,9 @@
       <Group guid="guidDidymaCommandSet" id="DidymaNavigateGroup" priority="0x0150">
         <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
       </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaSessionGroup" priority="0x0170">
+        <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
+      </Group>
     </Groups>
 
     <Buttons>
@@ -319,6 +322,19 @@
           <ButtonText>Rename Alias or Variable (F2)</ButtonText>
         </Strings>
       </Button>
+      <!-- No key bindings of their own, rarely used; Tools > Options > Environment > Keyboard can add one. -->
+      <Button guid="guidDidymaCommandSet" id="RestoreLastSessionCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaSessionGroup" />
+        <Strings>
+          <ButtonText>Restore Last Session</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="CloseUnmodifiedCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaSessionGroup" />
+        <Strings>
+          <ButtonText>Close Unmodified Query Windows</ButtonText>
+        </Strings>
+      </Button>
     </Buttons>
   </Commands>
 
@@ -407,6 +423,9 @@
       <IDSymbol name="RenameCommand" value="0x0405" />
       <IDSymbol name="DidymaNavigateGroup" value="0x04F0" />
       <IDSymbol name="PickColumnsCommand" value="0x0600" />
+      <IDSymbol name="RestoreLastSessionCommand" value="0x0500" />
+      <IDSymbol name="CloseUnmodifiedCommand" value="0x0501" />
+      <IDSymbol name="DidymaSessionGroup" value="0x05F0" />
     </GuidSymbol>
     <!-- SSMS's SQL Query Editor (SQLEditors.pkgdef, Editors\{B5A506EB-…}): the key binding scope of query windows. -->
     <GuidSymbol name="guidSqlQueryEditor" value="{B5A506EB-11BE-4782-9A18-21265C2CA0B4}" />
