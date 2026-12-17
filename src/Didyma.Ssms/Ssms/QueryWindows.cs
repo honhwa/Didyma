@@ -1,5 +1,8 @@
 using System.Collections.Generic;
 using Microsoft.SqlServer.Management.Smo.RegSvrEnum;
+using Microsoft.VisualStudio.ComponentModelHost;
+using Microsoft.VisualStudio.Editor;
+using Microsoft.VisualStudio.Text.Editor;
 using Microsoft.SqlServer.Management.UI.ConnectionDlg;
 using Microsoft.SqlServer.Management.UI.VSIntegration;
 using Microsoft.VisualStudio;
@@ -38,6 +41,14 @@ internal static class QueryWindows
         }
 
         return null;
+    }
+
+    /// <summary>The document window showing the editor <paramref name="view"/>; null when there is none.</summary>
+    public static IVsWindowFrame? FrameOf(IWpfTextView view)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var adapters = (Package.GetGlobalService(typeof(SComponentModel)) as IComponentModel)?.GetService<IVsEditorAdaptersFactoryService>();
+        return adapters?.GetViewAdapter(view) is { } adapter ? FrameOf(adapter) : null;
     }
 
     /// <summary>Every open query window, with the document window that shows it.</summary>

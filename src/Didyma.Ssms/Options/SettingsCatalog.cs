@@ -107,9 +107,18 @@ internal static class SettingsCatalog
                 new SettingItem(nameof(DidymaSettings.Environments), "Environments",
                     "pattern=Environment, separated by ;  A pattern is a server name or server/database; * is any text, ? one character. The first rule that matches wins.",
                     Kind: SettingKind.Text),
-                new SettingItem(nameof(DidymaSettings.OpenTransactionNotice), "Say when a run leaves transactions open", "Asked on a short connection of Didyma's own after each run; needs VIEW SERVER STATE."),
+                new SettingItem(nameof(DidymaSettings.OpenTransactionNotice), "Say when a run leaves transactions open",
+                    "Asked after each run, on a short connection of Didyma's own with VIEW SERVER STATE, or else on the window's own connection between runs."),
                 new SettingItem(nameof(DidymaSettings.LongRunNotice), "Notify when a long run ends while SSMS is in the background", "Flashes SSMS in the taskbar and shows how long it took and whether it succeeded."),
                 new SettingItem(nameof(DidymaSettings.LongRunSeconds), "Long means at least", null, nameof(DidymaSettings.LongRunNotice), SettingKind.Number, "seconds"),
+            }),
+        new SettingSection("Insights", "What each run cost, and why: Didyma › Query Insights.",
+            "M2.5 11.5a5.5 5.5 0 1 1 11 0 M8 11.5l2.6-3.6 M2.5 13.5h11", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.InsightsRunCost), "Measure every run: time, CPU, reads and waits",
+                    "The difference of the window's session before and after the run. Read on a short connection of Didyma's own with VIEW SERVER STATE; without it on the window's own connection between runs, so a window's first run shows only its time."),
+                new SettingItem(nameof(DidymaSettings.InsightsStatusBar), "Show it in the status bar after each run",
+                    "Didyma: 2.1 s · CPU 840 ms · 45,210 reads (353 MB) · waits PAGEIOLATCH_SH 820 ms", nameof(DidymaSettings.InsightsRunCost)),
             }),
         new SettingSection("Results grid", "The bar of totals under each grid.",
             "M2.5 3.5h11v9h-11z M2.5 7h11 M6.5 3.5v9", new[]

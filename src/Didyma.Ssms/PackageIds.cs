@@ -25,6 +25,9 @@ internal static class PackageIds
     public const int FormatStatementCommandId = 0x0108;
     public const int ExpandWildcardsCommandId = 0x0109;
     public const int DocumentOutlineCommandId = 0x010A;
+    /// <summary>Didyma > Query Insights and Analyze Plan.</summary>
+    public const int QueryInsightsCommandId = 0x010B;
+    public const int AnalyzePlanCommandId = 0x010C;
 
     /// <summary>Results grid right-click > Didyma > Copy as.</summary>
     public const int CopyAsCsvCommandId = 0x0200;

@@ -17,7 +17,7 @@ public class RunCostTests
     public void The_run_is_the_difference_of_its_session_before_and_after()
     {
         var before = Reading(1000, 5000, new() { ["PAGEIOLATCH_SH"] = 100, ["ASYNC_NETWORK_IO"] = 7 });
-        var after = Reading(1840, 50210, new() { ["PAGEIOLATCH_SH"] = 920, ["ASYNC_NETWORK_IO"] = 7, ["SOS_SCHEDULER_YIELD"] = 30 });
+        var after = Reading(1840, 50210, new() { ["PAGEIOLATCH_SH"] = 920, ["ASYNC_NETWORK_IO"] = 7, ["SOS_SCHEDULER_YIELD"] = 30, ["MEMORY_ALLOCATION_EXT"] = 49 });
 
         var cost = RunCost.Between(before, after, TimeSpan.FromMilliseconds(2140), 1204);
 

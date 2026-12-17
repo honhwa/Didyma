@@ -72,6 +72,9 @@
       <Group guid="guidDidymaCommandSet" id="DidymaSessionGroup" priority="0x0170">
         <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
       </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaInsightsGroup" priority="0x0160">
+        <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
+      </Group>
     </Groups>
 
     <Buttons>
@@ -348,6 +351,19 @@
           <ButtonText>Rename Alias or Variable (F2)</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidDidymaCommandSet" id="QueryInsightsCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaInsightsGroup" />
+        <Strings>
+          <ButtonText>Query Insights</ButtonText>
+        </Strings>
+      </Button>
+      <!-- Compiles the selection or the statement at the caret with SET SHOWPLAN_XML ON; nothing runs. -->
+      <Button guid="guidDidymaCommandSet" id="AnalyzePlanCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaInsightsGroup" />
+        <Strings>
+          <ButtonText>Analyze Plan</ButtonText>
+        </Strings>
+      </Button>
       <!-- No key bindings of their own, rarely used; Tools > Options > Environment > Keyboard can add one. -->
       <Button guid="guidDidymaCommandSet" id="RestoreLastSessionCommand" priority="0x0100" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaSessionGroup" />
@@ -408,6 +424,9 @@
       <IDSymbol name="FormatStatementCommand" value="0x0108" />
       <IDSymbol name="ExpandWildcardsCommand" value="0x0109" />
       <IDSymbol name="DocumentOutlineCommand" value="0x010A" />
+      <IDSymbol name="QueryInsightsCommand" value="0x010B" />
+      <IDSymbol name="AnalyzePlanCommand" value="0x010C" />
+      <IDSymbol name="DidymaInsightsGroup" value="0x01F0" />
       <IDSymbol name="GridDidymaGroup" value="0x1100" />
       <IDSymbol name="GridDidymaMenu" value="0x1110" />
       <IDSymbol name="GridDidymaMenuGroup" value="0x1120" />

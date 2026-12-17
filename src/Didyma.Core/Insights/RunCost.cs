@@ -14,6 +14,9 @@ namespace Didyma.Core.Insights;
 public sealed record RunCost(TimeSpan Elapsed, long? Rows, long? CpuMs, long? LogicalReads, long? PhysicalReads, long? Writes,
     IReadOnlyList<KeyValuePair<string, long>> Waits, string? Note = null)
 {
+    /// <summary>Memory allocations SQL Server counts as waits on every query: nothing the run waited for.</summary>
+    private static readonly HashSet<string> Benign = new(StringComparer.Ordinal) { "MEMORY_ALLOCATION_EXT", "RESERVED_MEMORY_ALLOCATION_EXT" };
+
     /// <summary>A page is 8 KB.</summary>
     public double? LogicalReadsMb => LogicalReads * 8 / 1024.0;
 
@@ -32,6 +35,7 @@ public sealed record RunCost(TimeSpan Elapsed, long? Rows, long? CpuMs, long? Lo
         }
 
         var waits = after.WaitsMs
+            .Where(w => !Benign.Contains(w.Key))
             .Select(w => new KeyValuePair<string, long>(w.Key, w.Value - (before.WaitsMs.TryGetValue(w.Key, out var old) ? old : 0)))
             .Where(w => w.Value > 0)
             .OrderByDescending(w => w.Value)
