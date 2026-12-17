@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Didyma.Core.Functions;
 
 namespace Didyma.Core.Parsing;
 
@@ -36,10 +37,12 @@ public static class ContextAnalyzer
         var all = SqlTokenizer.Tokenize(text);
 
         var useDatabase = FindUseDatabase(all, caret);
-        if (all.Any(t => t.Kind is TokenKind.String or TokenKind.Comment &&
-                         t.Start < caret && (caret < t.End || (caret == t.End && !t.IsTerminated))))
+        var literal = all.FirstOrDefault(t => t.Kind is TokenKind.String or TokenKind.Comment &&
+                                              t.Start < caret && (caret < t.End || (caret == t.End && !t.IsTerminated)));
+        if (literal is not null)
         {
-            return Empty(caret, useDatabase, insideStringOrComment: true);
+            return (literal.Kind == TokenKind.String ? ValueString(text, all, literal, caret, useDatabase) : null)
+                   ?? Empty(caret, useDatabase, insideStringOrComment: true);
         }
 
         var batch = BatchAround(all, caret);
@@ -119,6 +122,10 @@ public static class ContextAnalyzer
         var call = p >= 0 ? EnclosingCall(sig, p) : null;
         if (qualifiers.Count == 0 && p >= 0 && TypeGoesAfter(sig, p, call)) clause = ClauseKind.DataType;
 
+        // DBCC |: the DBCC commands.
+        var dbcc = qualifiers.Count == 0 && p >= 0 && sig[p].IsKeyword("DBCC");
+        if (dbcc) clause = ClauseKind.ValueList;
+
         // A clause keyword being typed ("select a from|") is not a name to complete.
         if (current.Kind == TokenKind.Keyword && current.End >= caret && qualifiers.Count == 0 &&
             clause is ClauseKind.Column or ClauseKind.None)
@@ -156,7 +163,37 @@ public static class ContextAnalyzer
             ? Groupable(text, sig, queries[0].Start)
             : null;
         var values = p >= 0 && queries.Count > 0 && queries[0].Statement == "INSERT" ? ValuesRowAt(sig, p, queries[0].Start) : null;
-        return new CaretContext(clause, qualifiers, prefix, replaceStart, caret - replaceStart, tables, useDatabase, false, aliasAllowed, outer, statement, onTable, compared, call, exec, groupBy, values);
+        return new CaretContext(clause, qualifiers, prefix, replaceStart, caret - replaceStart, tables, useDatabase, false, aliasAllowed, outer, statement, onTable, compared, call, exec, groupBy, values,
+            dbcc ? ValueLists.Dbcc : null);
+    }
+
+    /// <summary>
+    /// SERVERPROPERTY('|') and the other property names, x AT TIME ZONE '|', OPTION (USE HINT ('|')):
+    /// a string whose value comes from a fixed list, on the line its quote opens. Null for any other string.
+    /// </summary>
+    private static CaretContext? ValueString(string text, IReadOnlyList<Token> all, Token literal, int caret, string? useDatabase)
+    {
+        var start = literal.Start + (literal.Text[0] == '\'' ? 1 : 2); // after ' or N'
+        // An unclosed quote runs on to the next one in the script: past its own line it is no value being typed.
+        if (caret < start || text.IndexOfAny(new[] { '\r', '\n' }, start, caret - start) >= 0) return null;
+
+        var sig = BatchAround(all, caret).Where(t => !t.IsTrivia).ToList();
+        var i = sig.FindIndex(t => t.Start == literal.Start);
+        string? list = null;
+        if (i >= 3 && Eq(sig[i - 1].Text, "ZONE") && Eq(sig[i - 2].Text, "TIME") && Eq(sig[i - 3].Text, "AT"))
+        {
+            list = ValueLists.TimeZones;
+        }
+        else if (i >= 1 && sig[i - 1].Kind is TokenKind.OpenParen or TokenKind.Comma)
+        {
+            var open = OpenParenOf(sig, i - 1, out var argument);
+            if (open >= 2 && Eq(sig[open - 1].Text, "HINT") && sig[open - 2].IsKeyword("USE")) list = ValueLists.UseHints;
+            else if (open >= 1 && ValueLists.TakesProperty(sig[open - 1].Text, argument)) list = sig[open - 1].Text.ToUpperInvariant();
+        }
+
+        return list is null ? null
+            : new CaretContext(ClauseKind.ValueList, Array.Empty<string>(), text.Substring(start, caret - start), start, caret - start,
+                Array.Empty<TableRef>(), useDatabase, false, ValueList: list);
     }
 
     /// <summary>"INSERT INTO t (a, b) VALUES (1, |" or a later row "(…), (…, |": the target, its columns and the value index.</summary>

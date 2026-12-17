@@ -37,6 +37,11 @@ public static class CompletionEngine
             return new CompletionList(context, Array.Empty<CompletionCandidate>());
         }
 
+        if (context.Clause == ClauseKind.ValueList)
+        {
+            return new CompletionList(context, ValueItems(text, context));
+        }
+
         if (context.Clause == ClauseKind.None)
         {
             var statementStart = context.Qualifiers.Count == 0 && (invoked || AtLineStart(text, context.ReplaceStart));
@@ -106,6 +111,27 @@ public static class CompletionEngine
         foreach (var keyword in StatementKeywords)
         {
             items.Add(new CompletionCandidate(keyword, keyword + " ", keyword, CandidateKind.Keyword, "keyword", null, false, 200));
+        }
+
+        return items;
+    }
+
+    /// <summary>
+    /// A property name, time zone, USE HINT name or DBCC command, in the list's order. Inside quotes
+    /// only the name is written, with the closing quote when the text has none right after the caret.
+    /// </summary>
+    private static IReadOnlyList<CompletionCandidate> ValueItems(string text, CaretContext context)
+    {
+        var values = ValueLists.For(context.ValueList ?? "");
+        var caret = context.ReplaceStart + context.ReplaceLength;
+        // A value in quotes starts right after its opening quote; DBCC's command after a space.
+        var quoted = context.ReplaceStart > 0 && text[context.ReplaceStart - 1] == '\'';
+        var close = quoted && (caret >= text.Length || text[caret] != '\'') ? "'" : "";
+        var items = new CompletionCandidate[values.Count];
+        for (var i = 0; i < values.Count; i++)
+        {
+            var (name, description) = values[i];
+            items[i] = new CompletionCandidate(name, name + close, name, CandidateKind.Value, description, null, false, i);
         }
 
         return items;
@@ -428,7 +454,8 @@ public static class CompletionEngine
             {
                 var (hint, detail) = QueryHintList[i];
                 var name = hint.TrimEnd(' ', '(', '\'');
-                Items.Add(new CompletionCandidate(name, hint, name, CandidateKind.Hint, detail, null, false, 300 + i));
+                // "USE HINT ('" reopens the list on the hint names.
+                Items.Add(new CompletionCandidate(name, hint, name, CandidateKind.Hint, detail, null, hint.EndsWith("'", StringComparison.Ordinal), 300 + i));
             }
         }
 
