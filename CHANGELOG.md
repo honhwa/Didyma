@@ -1,0 +1,69 @@
+# Changelog
+
+What changed in each release of Didyma. Versions follow [Semantic Versioning](https://semver.org):
+
+- **Patch** (1.0.**1**): fixes only. Safe to take at any time.
+- **Minor** (1.**1**.0): new features. Settings, snippets, history and sessions carry over unchanged.
+- **Major** (**2**.0.0): something you rely on changes: a stored file format that cannot be read back,
+  a removed feature or setting, or a dropped SSMS version.
+
+The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
+VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
+
+## Unreleased
+
+### Added
+
+- Query history: group the runs by day, status, source, server, user or database; a folded group
+  stays folded while new runs come in.
+
+### Changed
+
+- One version number for every assembly and the setup program, read from the VSIX manifest.
+
+### Fixed
+
+- Query history: a column you sorted on keeps its order when the grid refills after the next run.
+
+## 0.12.0 - 2026-12-17
+
+### Added
+
+- Snippet fields: Tab and Shift+Tab move between them, a field used twice changes in both places,
+  and `$DATE$`, `$USER$`, `$DB$` and friends are filled in.
+- Your own alias rules with wildcards (`*Customer*=C`), ahead of the generated initials.
+- Pick Columns: a search box at the caret to tick the query's columns, written in the order picked.
+- Crash recovery: open query windows are saved every 30 seconds and offered back after a crash;
+  Restore Last Session and Close Unmodified commands.
+- Add Missing Semicolons, Expand All Wildcards and Format Current Statement.
+- Execute to Caret: runs the script from the top down to the statement at the caret.
+- `ALTER PROCEDURE name` (or `VIEW`, `FUNCTION`) + Tab writes the object's current definition.
+- The catalog reloads a database after a run creates, alters or drops its tables, views or routines.
+- Shift+F12 jumps between an `INSERT` column and its value.
+- Query history: a value filter on the status, source, server, user and database columns.
+- Value lists inside quotes: property names for the `*PROPERTY` functions, time zones after
+  `AT TIME ZONE`, `USE HINT` names and `DBCC` commands.
+- Document Outline: the query window's regions, modules and statements as a tree.
+- An option to alias only the column names that several tables share.
+- Setup: a live completion demo on the welcome screen.
+
+## 0.11.0 - 2026-12-17
+
+### Added
+
+- Go to Definition (F12) for variables, aliases, `#temp` tables, CTEs and server objects, and
+  scripting objects as `CREATE` or `ALTER`.
+- Query history rebuilt as a document grid of runs with their result, size, duration, source,
+  server, user and database.
+
+### Fixed
+
+- The Pocket opens on Ctrl+Shift+V in the SSMS 22 shell.
+
+## 0.10.0 - 2026-12-17
+
+First public version: completion with fuzzy matching, joins and aliases; Tab expansions; snippets;
+the Pocket; query history; execution warnings and the environment bar; results grid aggregates,
+Copy As and find; editor highlights, hover, rename and regions; Didyma's own settings window and
+setup program.
+

@@ -9,7 +9,6 @@
     <AssemblyName>Didyma.Ssms</AssemblyName>
     <UseWPF>true</UseWPF>
     <GenerateDependencyFile>false</GenerateDependencyFile>
-    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\source.extension.vsixmanifest')), '&lt;Identity\b[^&gt;]*\bVersion="([^"]+)"').Groups[1].Value)</Version>
 
     <!-- "dotnet build" packages the VSIX without the Visual Studio extension workload. -->
     <VSSDKBuildToolsAutoSetup>true</VSSDKBuildToolsAutoSetup>
