@@ -35,6 +35,9 @@ public sealed class DidymaSettings
     public bool DotAfterContainer { get; set; } = true;
     public bool AddNoLock { get; set; }
 
+    /// <summary>A tag beside columns with a sensitivity classification in the completion list.</summary>
+    public bool ClassificationMarkers { get; set; } = true;
+
     /// <summary>The user's own aliases, "pattern=alias; ..."; see <see cref="Completion.AliasRules"/>.</summary>
     public string AliasRules { get; set; } = "";
 

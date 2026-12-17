@@ -39,6 +39,7 @@ internal static class SettingsCatalog
                 new SettingItem(nameof(DidymaSettings.LineStartSnippets), "Snippets and keywords at the start of a line", "Ctrl+Space offers them anywhere either way.", nameof(DidymaSettings.Completion)),
                 new SettingItem(nameof(DidymaSettings.LinkedServers), "Linked servers and their databases", null, nameof(DidymaSettings.Completion)),
                 new SettingItem(nameof(DidymaSettings.DotAfterContainer), "Dot after a database, schema or linked server", "Picking one writes its dot and lists what is inside. Off: only the name.", nameof(DidymaSettings.Completion)),
+                new SettingItem(nameof(DidymaSettings.ClassificationMarkers), "Mark classified columns", "A tag beside columns with a sensitivity classification (SQL Server 2019 and later, Azure SQL); its label, information type and rank in the tooltip.", nameof(DidymaSettings.Completion)),
                 new SettingItem(nameof(DidymaSettings.ListZoom), "List size", "Ctrl+wheel over the list changes it too.", "!" + nameof(DidymaSettings.ListFollowsZoom), SettingKind.Number, "%"),
                 new SettingItem(nameof(DidymaSettings.ListFollowsZoom), "Follow the editor's zoom instead", "The list grows and shrinks with the text."),
             }),

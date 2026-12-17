@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.ComponentModel.Composition;
 using System.Linq;
@@ -17,8 +18,10 @@ using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text.Editor;
 using Microsoft.VisualStudio.Utilities;
+using Didyma.Core.Catalog;
 using Didyma.Core.Completion;
 using Didyma.Core.Matching;
+using Didyma.Ssms.Catalog;
 using Didyma.Ssms.Options;
 
 namespace Didyma.Ssms.Completion;
@@ -75,6 +78,7 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
     private int _visibleRows = PageRows;
     private UIElement? _anchor;
     private bool _nudge;
+    private CompletionCandidate? _shown;
 
     public SqlCompletionPresenter(IWpfTextView view)
     {
@@ -246,11 +250,7 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
         _scrollThumb.Margin = new Thickness(0, _visibleRows * RowHeight * _first / total, 1, 0);
 
         var current = selected >= 0 ? items![selected].CompletionItem : null;
-        var details = current is not null && current.Properties.TryGetProperty(SqlCompletionSource.CandidateKey, out CompletionCandidate candidate)
-            ? Description.For(candidate) as UIElement
-            : null;
-        _details.Child = details;
-        _details.Visibility = details is null ? Visibility.Collapsed : Visibility.Visible;
+        ShowDetails(current is not null && current.Properties.TryGetProperty(SqlCompletionSource.CandidateKey, out CompletionCandidate candidate) ? candidate : null);
 
         _filters.Children.Clear();
         foreach (var filter in model.Filters.IsDefault ? ImmutableArray<CompletionFilterWithState>.Empty : model.Filters)
@@ -265,11 +265,52 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
         _scale.ScaleX = _scale.ScaleY = zoom;
     }
 
+    /// <summary>
+    /// The info box of the selected item. A table's indexes are read the first time it is shown: the
+    /// box is drawn at once without them and again when they are in, if the item is still selected.
+    /// </summary>
+    private void ShowDetails(CompletionCandidate? candidate)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _shown = candidate;
+        if (candidate is not { Kind: CandidateKind.Table or CandidateKind.View, Object: { } table })
+        {
+            SetDetails(candidate, null);
+            return;
+        }
+
+        // Runs to the end at once when the indexes are already read, so the box never flickers.
+        _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+        {
+            try
+            {
+                var indexes = CatalogStore.IndexesAsync(table);
+                if (!indexes.IsCompleted) SetDetails(candidate, null);
+                var list = await indexes;
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                if (ReferenceEquals(_shown, candidate) && _model is not null) SetDetails(candidate, list);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("The indexes could not be shown.", ex);
+            }
+        });
+    }
+
+    private void SetDetails(CompletionCandidate? candidate, IReadOnlyList<IndexInfo>? indexes)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var details = candidate is null ? null : Description.For(candidate, indexes) as UIElement;
+        _details.Child = details;
+        _details.Visibility = details is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     private UIElement Row(CompletionItem item, string typed, bool selected, bool soft)
     {
         var grid = new Grid { Height = RowHeight, Background = Brushes.Transparent, Cursor = Cursors.Hand };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         if (item.Icon?.ImageId is { } id)
@@ -292,8 +333,17 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
         Grid.SetColumn(name, 1);
         grid.Children.Add(name);
 
+        if (UserSettings.Current.ClassificationMarkers &&
+            item.Properties.TryGetProperty(SqlCompletionSource.CandidateKey, out CompletionCandidate candidate) &&
+            candidate.Column?.Classification is { } classification)
+        {
+            var marker = Description.ClassificationMarker(classification);
+            Grid.SetColumn(marker, 2);
+            grid.Children.Add(marker);
+        }
+
         var detail = new TextBlock { Text = item.Suffix, Opacity = 0.55, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        Grid.SetColumn(detail, 2);
+        Grid.SetColumn(detail, 3);
         grid.Children.Add(detail);
 
         var row = new Border { Child = grid, BorderThickness = new Thickness(3, 0, 0, 0), BorderBrush = Brushes.Transparent };

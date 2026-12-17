@@ -144,6 +144,15 @@ public class CompletionEngineTests
         Assert.Contains(two.Items, i => i.Kind == CandidateKind.Column && i.InsertText == "P.ProductId");
     }
 
+    [Fact]
+    public void Column_items_carry_their_column_for_the_info_box()
+    {
+        var catalog = Catalog();
+        var colorId = catalog.Dbs["Shop"]!.Find("dbo", "Color")!.Columns.First(c => c.Name == "ColorId");
+        var item = Complete("select * from dbo.Color AS C\nwhere |", catalog).Items.First(i => i.Kind == CandidateKind.Column && i.InsertText == "C.ColorId");
+        Assert.Same(colorId, item.Column);
+    }
+
     [Theory]
     [InlineData("select * from dbo.Color where |")]
     [InlineData("select * from dbo.Color AS Color where |")]

@@ -25,6 +25,17 @@ internal static class CatalogStore
         Servers.GetOrAdd(connection.Key, key => new ServerCatalog(connection.ServerName, connection.ConnectionString, connection.Database,
             Path.Combine(CacheRoot, CatalogSerializer.FileNameFor(key))));
 
+    /// <summary>The indexes of a table or view of any server's catalog; null for anything else (a #temp table, a linked server's table).</summary>
+    public static async Task<IReadOnlyList<IndexInfo>?> IndexesAsync(DbObject table)
+    {
+        foreach (var server in Servers.Values)
+        {
+            if (await server.IndexesAsync(table).ConfigureAwait(false) is { } indexes) return indexes;
+        }
+
+        return null;
+    }
+
     /// <summary>Forgets every catalog, on disk too, so the next completion reads the servers afresh.</summary>
     public static void Clear()
     {
@@ -55,6 +66,7 @@ internal sealed class ServerCatalog : ICatalogSource
 {
     private static readonly IReadOnlyList<string> NoNames = Array.Empty<string>();
     private static readonly IReadOnlyList<ColumnInfo> NoColumns = Array.Empty<ColumnInfo>();
+    private static readonly IReadOnlyList<IndexInfo> NoIndexes = Array.Empty<IndexInfo>();
 
     private readonly string _server;
     private readonly string _connectionString;
@@ -109,6 +121,12 @@ internal sealed class ServerCatalog : ICatalogSource
     {
         foreach (var name in databases)
         {
+            foreach (var index in _loads.Keys.Where(k => k.StartsWith($"idx:{name}|", StringComparison.OrdinalIgnoreCase)))
+            {
+                _loads.TryRemove(index, out _);
+                _results.TryRemove(index, out _);
+            }
+
             var key = name == SchemaChanges.DatabaseList ? "dbs" : "db:" + name;
             _loads[key] = name == SchemaChanges.DatabaseList
                 ? Task.Run(() => LoadAsync(key, _demand, null, CatalogLoader.LoadDatabaseNamesAsync, NoNames))
@@ -116,6 +134,26 @@ internal sealed class ServerCatalog : ICatalogSource
             Log.Info($"{_server}: {(key == "dbs" ? "the database list" : name)} changed; reading it again.");
         }
     }
+
+    /// <summary>
+    /// A table's or view's indexes, read the first time it is shown and kept until its database is
+    /// read again; a whole database's indexes at once would add about half to its catalog's read.
+    /// Null when the object is not in one of this server's databases. Completes at once when read.
+    /// </summary>
+    public async Task<IReadOnlyList<IndexInfo>?> IndexesAsync(DbObject table)
+    {
+        if (table.Kind is not (ObjectKind.Table or ObjectKind.View) || DatabaseOf(table) is not { } database) return null;
+        var key = $"idx:{database}|{table.Schema}|{table.Name}";
+        await _loads.GetOrAdd(key, _ => Task.Run(() => LoadAsync(key, null, database,
+            (c, t) => CatalogLoader.LoadIndexesAsync(c, database, table.Schema, table.Name, t), NoIndexes))).ConfigureAwait(false);
+        return _results.TryGetValue(key, out var value) ? (IReadOnlyList<IndexInfo>)value : NoIndexes;
+    }
+
+    /// <summary>A list item knows its object, not its database: the database is the loaded one that holds this very object.</summary>
+    private string? DatabaseOf(DbObject o) => _results
+        .Where(r => r.Key.StartsWith("db:", StringComparison.Ordinal))
+        .Select(r => (DatabaseCatalog)r.Value)
+        .FirstOrDefault(d => ReferenceEquals(d.Find(o.Schema, o.Name), o))?.Name;
 
     /// <summary>Starts reading what a query window will ask for first, before anything is typed.</summary>
     public void Prewarm(string? database)
@@ -271,7 +309,7 @@ internal sealed class ServerCatalog : ICatalogSource
 
     private void WriteCache(string key, object value)
     {
-        if (!Options.UserSettings.Current.DiskCache || key.StartsWith("lcol:", StringComparison.Ordinal)) return; // read per table, as used; not worth a file each
+        if (!Options.UserSettings.Current.DiskCache || key.StartsWith("lcol:", StringComparison.Ordinal) || key.StartsWith("idx:", StringComparison.Ordinal)) return; // read per table, as used; not worth a file each
         try
         {
             Directory.CreateDirectory(_cacheDir);
