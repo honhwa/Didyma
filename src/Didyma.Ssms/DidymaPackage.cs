@@ -18,7 +18,7 @@ namespace Didyma.Ssms;
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [InstalledProductRegistration(PackageIds.DisplayName, PackageIds.Description, BuildInfo.Version)]
 // Increase the version whenever the .vsct changes, or SSMS may keep the cached menus.
-[ProvideMenuResource("Menus.ctmenu", 10)]
+[ProvideMenuResource("Menus.ctmenu", 11)]
 // Lets SSMS find Didyma.Core.dll next to this assembly when MEF loads the completion parts.
 [ProvideBindingPath]
 // Loads in the background at startup so the history records from the first query on.
@@ -72,6 +72,9 @@ public sealed class DidymaPackage : AsyncPackage
 
         Register("Unwrap sp_executesql", () => commands.AddCommand(new MenuCommand((_, _) => Refactoring.UnwrapCommand.Run(),
             new CommandID(PackageIds.CommandSet, PackageIds.UnwrapExecuteSqlCommandId))));
+
+        Register("Go to Definition", () => commands.AddCommand(new MenuCommand((_, _) => Navigation.GoToDefinitionCommand.Run(JoinableTaskFactory),
+            new CommandID(PackageIds.CommandSet, PackageIds.GoToDefinitionCommandId))));
 
         Register("clipboard watcher", Pocket.ClipboardRing.Start);
 

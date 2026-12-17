@@ -20,6 +20,7 @@ internal static class PackageIds
     public const int PocketCommandId = 0x0103;
     public const int OptionsCommandId = 0x0104;
     public const int UnwrapExecuteSqlCommandId = 0x0105;
+    public const int GoToDefinitionCommandId = 0x0106;
 
     /// <summary>Results grid right-click > Didyma > Copy as.</summary>
     public const int CopyAsCsvCommandId = 0x0200;

@@ -31,10 +31,10 @@ public sealed record SelectList(IReadOnlyList<SelectItem> Items, IReadOnlyList<T
 /// CTE's column list) or come from a select list (SELECT INTO, a CTE without a list), which the
 /// completion engine reads against the catalog.
 /// </summary>
-public sealed record DeclaredTable(DeclaredKind Kind, string? Schema, string Name, IReadOnlyList<ColumnInfo>? Columns, IReadOnlyList<string>? ColumnNames, SelectList? Select);
+public sealed record DeclaredTable(DeclaredKind Kind, string? Schema, string Name, IReadOnlyList<ColumnInfo>? Columns, IReadOnlyList<string>? ColumnNames, SelectList? Select, int Position = -1);
 
 /// <summary>An @variable or parameter and its declared type.</summary>
-public sealed record DeclaredVariable(string Name, string Type);
+public sealed record DeclaredVariable(string Name, string Type, int Position = -1);
 
 /// <summary>
 /// What a script declares above the caret: temp tables and tables it creates (the whole script,
@@ -78,7 +78,7 @@ public static class ScriptDeclarations
                 if (ReadName(before, i + 2, out var schema, out var name, out var next) && next < before.Count && before[next].Kind == TokenKind.OpenParen)
                 {
                     AddTable(new DeclaredTable(name.StartsWith("#", StringComparison.Ordinal) ? DeclaredKind.TempTable : DeclaredKind.Table,
-                        schema, name, ColumnDefinitions(before, next), null, null));
+                        schema, name, ColumnDefinitions(before, next), null, null, before[i + 2].Start));
                 }
             }
             else if (t.IsKeyword("SELECT"))
@@ -191,7 +191,7 @@ public static class ScriptDeclarations
         var list = SelectListAt(sig, select, out var end);
         if (end >= sig.Count || !sig[end].IsKeyword("INTO") || !ReadName(sig, end + 1, out var schema, out var name, out _)) return null;
         var kind = name.StartsWith("#", StringComparison.Ordinal) ? DeclaredKind.TempTable : DeclaredKind.Table;
-        return new DeclaredTable(kind, schema, name, null, null, list);
+        return new DeclaredTable(kind, schema, name, null, null, list, sig[end + 1].Start);
     }
 
     /// <summary>The items of the select list starting after SELECT, and where it ends (FROM, INTO, WHERE ...).</summary>
@@ -264,11 +264,11 @@ public static class ScriptDeclarations
             if (typeStart < sig.Count && sig[typeStart].IsKeyword("AS")) typeStart++;
             if (typeStart < sig.Count && sig[typeStart].IsKeyword("TABLE"))
             {
-                variables.Add(new DeclaredVariable(name, "TABLE"));
+                variables.Add(new DeclaredVariable(name, "TABLE", sig[i].Start));
                 var open = typeStart + 1;
                 if (open < sig.Count && sig[open].Kind == TokenKind.OpenParen)
                 {
-                    addTable(new DeclaredTable(DeclaredKind.TableVariable, null, name, ColumnDefinitions(sig, open), null, null));
+                    addTable(new DeclaredTable(DeclaredKind.TableVariable, null, name, ColumnDefinitions(sig, open), null, null, sig[i].Start));
                     i = Close(sig, open) + 1;
                 }
                 else
@@ -287,7 +287,7 @@ public static class ScriptDeclarations
                     else if (depth == 0 && (t.Kind is TokenKind.Comma or TokenKind.Semicolon || (t.Kind == TokenKind.Operator && t.Text == "=") || (t.Kind == TokenKind.Keyword && !IsTypeWord(t)))) break;
                 }
 
-                variables.Add(new DeclaredVariable(name, TypeText(sig, typeStart, end)));
+                variables.Add(new DeclaredVariable(name, TypeText(sig, typeStart, end), sig[i].Start));
                 // Skip an initial value up to the next comma; a keyword that does not follow an operator
                 // ("= 1 SELECT ...") starts the next statement.
                 for (var depth = 0; end < sig.Count; end++)
@@ -336,7 +336,7 @@ public static class ScriptDeclarations
                                         t.Text.Equals("READONLY", StringComparison.OrdinalIgnoreCase))) break;
             }
 
-            variables.Add(new DeclaredVariable(sig[j].Text, TypeText(sig, typeStart, typeEnd)));
+            variables.Add(new DeclaredVariable(sig[j].Text, TypeText(sig, typeStart, typeEnd), sig[j].Start));
         }
     }
 
@@ -359,7 +359,7 @@ public static class ScriptDeclarations
             var open = j + 1;
             var body = open + 1;
             var list = body < sig.Count && sig[body].IsKeyword("SELECT") ? SelectListAt(sig, body, out _) : null;
-            addTable(new DeclaredTable(DeclaredKind.Cte, null, name, null, names, list));
+            addTable(new DeclaredTable(DeclaredKind.Cte, null, name, null, names, list, sig[i].Start));
             i = Close(sig, open) + 1;
             if (i < sig.Count && sig[i].Kind == TokenKind.Comma) i++;
             else return;
