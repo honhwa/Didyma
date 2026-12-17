@@ -50,6 +50,9 @@ internal static class RunWatcher
         };
     }
 
+    /// <summary>A run ended in a query window (its SqlScriptEditorControl): how long it took and SSMS's result. Raised on the UI thread.</summary>
+    public static event Action<object, TimeSpan, string>? Completed;
+
     /// <summary>How many transactions <paramref name="window"/>'s session left open in its last run; null for none or unknown.</summary>
     public static int? OpenTransactions(object window) => s_windows.TryGetValue(window, out var state) ? state.OpenTransactions : null;
 
@@ -98,6 +101,7 @@ internal static class RunWatcher
             try
             {
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                Completed?.Invoke(editor, elapsed, result);
                 LongRunNotifier.OnFinished(frame, elapsed, result);
                 var run = ++state.Runs;
                 state.OpenTransactions = null;

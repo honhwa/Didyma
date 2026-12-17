@@ -23,8 +23,8 @@ namespace Didyma.Ssms;
 [ProvideBindingPath]
 // Loads in the background at startup so the history records from the first query on.
 [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
-// Docks beside the Output window, so the query window keeps being the active document.
-[ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.Tabbed, Window = EnvDTE.Constants.vsWindowKindOutput)]
+// Opens as a document tab of its own: a grid of runs wants the room.
+[ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.MDI)]
 // Tools > Options > Didyma > General; the page keeps its settings in its own file (see UserSettings).
 [ProvideOptionPage(typeof(Options.OptionsPage), PackageIds.DisplayName, "General", 0, 0, false)]
 [Guid(PackageIds.PackageGuidString)]

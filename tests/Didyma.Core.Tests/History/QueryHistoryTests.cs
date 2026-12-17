@@ -67,4 +67,55 @@ public sealed class QueryHistoryTests : IDisposable
         Assert.Equal(new[] { "c", "b" }, trimmed.Search(null, 10).Select(e => e.Text));
         Assert.Equal(2, File.ReadAllLines(_path).Length);
     }
+    [Fact]
+    public void A_run_result_arrives_later_and_survives_a_reload()
+    {
+        var history = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        var added = history.Add(Entry("select 1", 1) with { Source = "SQLQuery2.sql" });
+        Assert.NotEqual("", added.Id);
+        history.Complete(added.Id, RunStatus.Failed, TimeSpan.FromMilliseconds(1234));
+
+        var reloaded = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        var entry = Assert.Single(reloaded.Search(null, 10));
+        Assert.Equal((RunStatus.Failed, 1234L, "SQLQuery2.sql"), (entry.Status, entry.DurationMs!.Value, entry.Source));
+        Assert.Equal("00:00:01.234", QueryHistory.FormatDuration(entry.DurationMs));
+        Assert.Single(File.ReadAllLines(_path)); // the result line was folded into its entry
+    }
+
+    [Fact]
+    public void Lines_written_before_results_existed_still_load()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        File.WriteAllText(_path, "2026-12-17T11:00:00.0000000Z\tsrv1\tSales\tCONTOSO\\user\tselect 1\n");
+        var entry = Assert.Single(new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now).Search(null, 10));
+        Assert.Equal(("select 1", RunStatus.Unknown, (long?)null), (entry.Text, entry.Status, entry.DurationMs));
+    }
+
+    [Fact]
+    public void Period_search_clear_and_csv()
+    {
+        var history = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        history.Add(Entry("select 'old'", 60 * 24 * 10));
+        history.Add(Entry("select \"new\", 2", 5) with { Source = "SQLQuery1.sql" });
+
+        var recent = history.Search(null, 10, Now.AddDays(-7));
+        Assert.Equal(new[] { "select \"new\", 2" }, recent.Select(e => e.Text));
+
+        var csv = QueryHistory.ToCsv(recent);
+        Assert.StartsWith("Status,Query Text,Size (Bytes),Executed On,Duration,Source,Server,User,Database\r\n", csv);
+        Assert.Contains("Unknown,\"select \"\"new\"\", 2\",15,", csv);
+        Assert.Contains(",SQLQuery1.sql,srv1,CONTOSO\\user,XYEcomStoreFront\r\n", csv);
+
+        history.Clear();
+        Assert.Equal(0, history.Count);
+        Assert.False(File.Exists(_path));
+    }
+
+    [Theory]
+    [InlineData("Success", RunStatus.Succeeded)]
+    [InlineData("Failure", RunStatus.Failed)]
+    [InlineData("Success, Failure", RunStatus.Failed)]
+    [InlineData("Cancel", RunStatus.Cancelled)]
+    [InlineData("", RunStatus.Unknown)]
+    public void Ssms_results_map_to_statuses(string result, RunStatus status) => Assert.Equal(status, HistoryEntry.StatusOf(result));
 }

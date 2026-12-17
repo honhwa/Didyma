@@ -1,9 +1,14 @@
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using EnvDTE;
+using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 using Didyma.Core.History;
 using Task = System.Threading.Tasks.Task;
+using TaskContinuationOptions = System.Threading.Tasks.TaskContinuationOptions;
+using TaskScheduler = System.Threading.Tasks.TaskScheduler;
 
 namespace Didyma.Ssms.History;
 
@@ -22,6 +27,9 @@ internal static class HistoryRecorder
     // DTE drops its event sources unless someone holds them.
     private static CommandEvents? s_executeEvents;
 
+    /// <summary>The entry of the run each query window has going, until its result arrives.</summary>
+    private static readonly ConditionalWeakTable<object, string> s_running = new();
+
     public static QueryHistory History => Store.Value;
 
     public static void Start(DTE dte)
@@ -34,7 +42,50 @@ internal static class HistoryRecorder
         {
             if (!cancel) Record(dte);
         };
+        Execution.RunWatcher.Completed += OnCompleted;
         Log.Info("Query history is recording.");
+    }
+
+    /// <summary>The run's status and duration go onto its entry.</summary>
+    private static void OnCompleted(object editor, TimeSpan elapsed, string result)
+    {
+        if (!s_running.TryGetValue(editor, out var id)) return;
+        s_running.Remove(editor);
+        Write(() => History.Complete(id, HistoryEntry.StatusOf(result), elapsed), "A query's result could not be added to the history.");
+    }
+
+    private static readonly object WriteGate = new();
+    private static Task s_writes = Task.CompletedTask;
+
+    /// <summary>Off the UI thread and one after another, so a quick run's result never overtakes its own entry.</summary>
+    private static void Write(Action write, string failure)
+    {
+        lock (WriteGate)
+        {
+            s_writes = s_writes.ContinueWith(_ =>
+            {
+                try
+                {
+                    write();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(failure, ex);
+                }
+            }, System.Threading.CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    /// <summary>The query window SSMS is about to run (its document view), or null.</summary>
+    private static object? ActiveEditor()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return Package.GetGlobalService(typeof(SVsShellMonitorSelection)) is IVsMonitorSelection selection &&
+               ErrorHandler.Succeeded(selection.GetCurrentElementValue((uint)VSConstants.VSSELELEMID.SEID_DocumentFrame, out var value)) &&
+               value is IVsWindowFrame frame &&
+               ErrorHandler.Succeeded(frame.GetProperty((int)__VSFPROPID.VSFPROPID_DocView, out var editor))
+            ? editor
+            : null;
     }
 
     private static void Record(DTE dte)
@@ -51,20 +102,16 @@ internal static class HistoryRecorder
             if (string.IsNullOrWhiteSpace(text)) return;
 
             var window = ActiveConnection.Describe();
-            var entry = new HistoryEntry(DateTime.UtcNow, window?.Server ?? "", window?.Database ?? "", window?.Login ?? "", text.Trim());
+            var entry = new HistoryEntry(DateTime.UtcNow, window?.Server ?? "", window?.Database ?? "", window?.Login ?? "", text.Trim(),
+                Guid.NewGuid().ToString("N").Substring(0, 12), Source: dte.ActiveDocument?.Name ?? "");
+            if (ActiveEditor() is { } editor)
+            {
+                s_running.Remove(editor);
+                s_running.Add(editor, entry.Id);
+            }
 
             // The file write leaves the UI thread; F5 must not wait on the disk.
-            _ = Task.Run(() =>
-            {
-                try
-                {
-                    History.Add(entry);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error("A query could not be added to the history.", ex);
-                }
-            });
+            Write(() => History.Add(entry), "A query could not be added to the history.");
         }
         catch (Exception ex)
         {
