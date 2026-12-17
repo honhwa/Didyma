@@ -384,10 +384,15 @@ public static class CompletionEngine
                         CandidateKind.Alias, table.Object.Name, table.Object, true, AliasPriority));
                 }
 
+                // With the option on, a column name only one of several tables has is written bare.
+                var shared = _options.QualifyOnlyAmbiguous && scope.Count > 1
+                    ? new HashSet<string>(scope.SelectMany(t => t.Object.Columns.Select(c => c.Name).Distinct(StringComparer.OrdinalIgnoreCase))
+                        .GroupBy(n => n, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).Select(g => g.Key), StringComparer.OrdinalIgnoreCase)
+                    : null;
                 foreach (var table in scope)
                 {
                     // Several tables need the qualifier; one table gets its alias when it has one.
-                    AddColumns(table, qualify: scope.Count > 1 || (_options.QualifyColumns && !Eq(table.Qualifier, table.Object.Name)));
+                    AddColumns(table, qualify: scope.Count > 1 || (_options.QualifyColumns && !Eq(table.Qualifier, table.Object.Name)), shared);
                 }
 
                 Functions();
@@ -487,12 +492,13 @@ public static class CompletionEngine
             }
         }
 
-        private void AddColumns(ResolvedTable table, bool qualify)
+        private void AddColumns(ResolvedTable table, bool qualify, HashSet<string>? onlyThese = null)
         {
             for (var i = 0; i < table.Object.Columns.Count; i++)
             {
                 var column = table.Object.Columns[i];
-                var insert = qualify ? Quote(table.Qualifier) + "." + Quote(column.Name) : Quote(column.Name);
+                var qualified = qualify && (onlyThese is null || onlyThese.Contains(column.Name));
+                var insert = qualified ? Quote(table.Qualifier) + "." + Quote(column.Name) : Quote(column.Name);
                 var detail = qualify ? table.Qualifier + "  " + column.Type : column.Type;
                 // "S.Barcode = |": the Barcode of the other tables comes first.
                 var matches = _context.Compared is { } compared && Eq(compared.Name, column.Name) && !Eq(compared.Qualifier, table.Qualifier);

@@ -31,6 +31,7 @@ public sealed class DidymaSettings
     public bool JoinsByNaming { get; set; } = true;
     public bool LinkedServers { get; set; } = true;
     public bool QualifyColumns { get; set; } = true;
+    public bool QualifyOnlyAmbiguous { get; set; }
     public bool DotAfterContainer { get; set; } = true;
     public bool AddNoLock { get; set; }
 
@@ -81,7 +82,7 @@ public sealed class DidymaSettings
     public int AutosaveSeconds { get => _autosaveSeconds; set => _autosaveSeconds = Math.Max(5, Math.Min(3600, value)); }
     public bool OfferRestoreAfterCrash { get; set; } = true;
 
-    public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock, AliasRules);
+    public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock, AliasRules, QualifyOnlyAmbiguous);
     public TabOptions TabOptions => new(TabStar, TabInsert, TabSnippets, TabExec);
 
     public DidymaSettings Clone() => (DidymaSettings)MemberwiseClone();

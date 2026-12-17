@@ -6,6 +6,7 @@ namespace Didyma.Core.Completion;
 /// <param name="AliasWithAs">dbo.T AS T rather than dbo.T T.</param>
 /// <param name="JoinsByNaming">Suggest joins from &lt;Table&gt;Id column names when there is no foreign key.</param>
 /// <param name="LinkedServers">List linked servers and their databases.</param>
+/// <param name="QualifyOnlyAmbiguous">With several tables, only a column that more than one of them has gets its alias.</param>
 /// <param name="QualifyColumns">PV.Name rather than Name when the table has an alias.</param>
 /// <param name="DotAfterContainer">A picked database, schema or linked server gets its dot and opens the list on its members.</param>
 /// <param name="AddNoLock">Picked tables of a SELECT get WITH (NOLOCK).</param>
@@ -19,7 +20,8 @@ public sealed record CompletionOptions(
     bool QualifyColumns = true,
     bool DotAfterContainer = true,
     bool AddNoLock = false,
-    string AliasRuleText = "")
+    string AliasRuleText = "",
+    bool QualifyOnlyAmbiguous = false)
 {
     private AliasRules? _rules;
 

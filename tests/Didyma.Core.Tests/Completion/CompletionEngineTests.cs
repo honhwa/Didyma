@@ -156,6 +156,16 @@ public class CompletionEngineTests
             i => i.Kind == CandidateKind.Column && i.InsertText == "ColorId");
 
     [Fact]
+    public void Only_shared_column_names_get_an_alias_when_asked()
+    {
+        var list = Complete("select | from dbo.Color AS C join dbo.Product AS P on 1 = 1", options: new CompletionOptions(QualifyOnlyAmbiguous: true)).Items;
+        Assert.Contains(list, i => i.Kind == CandidateKind.Column && i.InsertText == "ColorId");
+        Assert.Contains(list, i => i.Kind == CandidateKind.Column && i.InsertText == "ProductId");
+        Assert.Contains(list, i => i.Kind == CandidateKind.Column && i.InsertText == "C.Name");
+        Assert.Contains(list, i => i.Kind == CandidateKind.Column && i.InsertText == "P.Name");
+    }
+
+    [Fact]
     public void Tables_of_other_statements_in_the_batch_are_not_in_scope()
     {
         var list = Complete("select * from dbo.Product AS P\nselect * from dbo.Color AS C where |");

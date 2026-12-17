@@ -52,6 +52,7 @@ internal static class SettingsCatalog
                     "pattern=alias, separated by ;  A pattern is a table name or schema.table; * is any text, ? one character. An empty alias means none. The first rule that matches wins.",
                     nameof(DidymaSettings.AutoAlias), SettingKind.Text),
                 new SettingItem(nameof(DidymaSettings.QualifyColumns), "Alias before column names", "O.OrderDate. With several tables in the query the alias is always written."),
+                new SettingItem(nameof(DidymaSettings.QualifyOnlyAmbiguous), "With several tables, alias only shared column names", "OrderDate alone when one table has it, O.Id when several do."),
                 new SettingItem(nameof(DidymaSettings.JoinsByNaming), "Joins from column names too", "<Table>Id and same-name columns when the database declares no foreign key."),
                 new SettingItem(nameof(DidymaSettings.AddNoLock), "Add WITH (NOLOCK) to tables picked in a SELECT", "Never on the target of INSERT, UPDATE, DELETE or MERGE, nor on a linked server, where SQL Server rejects it."),
             }),
