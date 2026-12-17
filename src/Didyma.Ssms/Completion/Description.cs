@@ -92,18 +92,19 @@ internal static class Description
             .GroupBy(i => i.Keys[0].Name, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => string.Join(", ", g.Select(i => i.Name)), StringComparer.OrdinalIgnoreCase);
         var grid = new Grid();
-        for (var i = 0; i < 5; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (var i = 0; i < 4; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         foreach (var (column, row) in o.Columns.Take(MaxColumns).Select((c, i) => (c, i)))
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Place(grid, Icon(column.PrimaryKey ? KnownMonikers.Key : KnownMonikers.DatabaseColumn), row, 0);
-            var name = Text(column.Name, margin: new Thickness(1, 0, 10, 0));
+            var name = Text(column.Name, margin: new Thickness(1, 0, 0, 0));
             if (column.Description is not null) name.ToolTip = Tip(column.Description);
-            Place(grid, name, row, 1);
+            // The markers sit by the name: hover popups are narrow and cut off whatever is at the far right.
+            var markers = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0) };
+            markers.Children.Add(name);
             Place(grid, Text(column.Type, dim: true, margin: new Thickness(0, 0, 10, 0)), row, 2);
             var flags = column.Identity ? "IDENTITY" : column.Nullable ? "" : "NOT NULL";
             Place(grid, Text(flags, dim: true), row, 3);
-            var markers = new StackPanel { Orientation = Orientation.Horizontal };
             if (leads.TryGetValue(column.Name, out var led))
             {
                 var marker = Icon(KnownMonikers.ClusteredIndex);
@@ -114,7 +115,7 @@ internal static class Description
             }
 
             if (column.Classification is { } classification) markers.Children.Add(ClassificationMarker(classification));
-            Place(grid, markers, row, 4);
+            Place(grid, markers, row, 1);
         }
 
         panel.Children.Add(grid);
