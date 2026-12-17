@@ -45,11 +45,11 @@ learn what comes next.
 | **Results grid** | A bar under every grid shows `SUM`, `AVG`, `MIN`, `MAX`, `COUNT` and `DISTINCT` of the selected cells; click a value to copy it. `Ctrl+F` on a grid finds text or a regex in every result set, with match case, whole word and a hit count. Right-click › *Didyma › Copy as* gives CSV, TSV for Excel, JSON, XML, an HTML table (pastes as a table in Word and Outlook), Markdown, the column names (with types), an `IN (...)` list, `WHERE` clauses, `INSERT` and `UPDATE` statements or a `#temp` script typed from the result's own columns; *Script to New Window* opens the scripts in a new query window and *Save Selection As* writes any format to a file. `UPDATE` matches on the first selected column, so start the selection on the key (or Ctrl+click its header first). *Export to Excel…* streams the whole result set, millions of rows included, to an `.xlsx` with real numbers and dates, a bold frozen header and a new sheet every 1,048,576 rows. *Send to #temp Table…* loads the selection straight into a `#temp` table in the window's own session, ready for the next query. *View Cell Value* is a data viewer: JSON and XML pretty-printed, any binary value as a hex dump, images and PDF pages shown in place, text stored in `varbinary` decoded, and *Save* writes the original file (`.png`, `.pdf`, `.docx`…); when SSMS cut a value it says so and where to raise the limit. |
 | **Format** | `Ctrl+K, Ctrl+D` runs SSMS 22's built-in SQL Formatter; *Didyma › Format Current Statement* runs it on the statement at the caret only. |
 | **Crash recovery** | New queries and unsaved edits are autosaved every 30 seconds. If SSMS closes unexpectedly, the next start offers to restore them, on the same server and database when that connection is open again. *Didyma › Restore Last Session* brings back the last session's windows however it ended; *Close Unmodified Query Windows* tidies up. |
+| **Query Insights** | After every run the status bar says what it cost: `2.1 s · CPU 840 ms · 45,210 reads (353 MB) · waits PAGEIOLATCH_SH 820 ms`. *Didyma › Query Insights* adds the `SET STATISTICS IO / TIME` output as a table per table and per statement, and the findings of the plan with what to do about each: missing indexes with a ready `CREATE INDEX`, implicit conversions, lookups, large scans, spills, row estimates far off, memory grants. *Didyma › Analyze Plan* compiles the statement at the caret without running it. The query history records each run's CPU and reads and marks a run far costlier than the earlier runs of the same query. |
 | **Your way** | *Didyma › Settings* opens Didyma's own settings window: sections for completion, aliases and joins, Tab, the editor, the catalog, history, safety and the results grid, a search over every setting, and each change saved as you make it. |
 | **Editor navigation** | The name or `@variable` at the caret lights up wherever its batch uses it, and `BEGIN`, `END` or `CASE` lights up its partner. Hover a table, alias, column, function or variable to see its columns, type or signature, with the same descriptions, indexes and classifications as the list. Statements can be selected, stepped through and run one at a time, aliases and variables renamed with `F2`, and `--region name` … `--endregion` blocks fold. *Didyma › Document Outline* shows the window's regions, modules and statements as a tree (`UPDATE dbo.Orders`, `SELECT … FROM dbo.Lines`) and a click goes there. |
 
-Coming next: performance insights after every run (CPU, reads, waits, plan warnings) and an AI
-assistant that writes and refines queries with you.
+Coming next: an AI assistant beside the editor that writes and refines queries with you.
 
 ## Install
 
@@ -131,7 +131,8 @@ Add, edit or delete files; Didyma picks changes up immediately and never overwri
 
 Didyma talks only to the SQL Servers your query windows are connected to, with your own credentials,
 and only reads catalog metadata (`sys.*` views, `sp_catalogs`, `sp_tables_ex`, `sp_columns_ex`) and,
-after a run, the window's own row in `sys.dm_exec_sessions`. It writes only when you ask it to: *Send to
+after a run, the window's own row in `sys.dm_exec_sessions` and its waits. *Analyze Plan* asks the server for a
+plan with `SET SHOWPLAN_XML ON`, which never runs the query. It writes only when you ask it to: *Send to
 #temp Table* creates a `#temp` table in the window's own session. Nothing leaves your machine. Locally it keeps:
 
 | What | Where |

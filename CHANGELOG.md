@@ -10,6 +10,25 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
+## 1.1.0 - 2026-12-18
+
+### Added
+
+- Query Insights: each run's time, CPU, logical, physical and LOB reads, writes, rows and top waits, in
+  the status bar and in *Didyma › Query Insights*.
+- `SET STATISTICS IO / TIME` output turned into a table per object, with % of reads and totals, and CPU
+  and elapsed time per statement; also from the clipboard.
+- Plan findings from the actual plan, from *Didyma › Analyze Plan* (estimated, nothing runs), from a
+  `.sqlplan` file or from the clipboard: missing indexes with `CREATE INDEX`, implicit conversions, key
+  and RID lookups, large scans, tempdb spills, row estimates more than 10x off, memory grant warnings,
+  joins without a predicate, parallelism skew.
+- Query history: CPU and Reads columns, and a mark on runs far above the earlier runs of the same query.
+- *Settings › Insights*: run cost and the status bar line.
+
+### Changed
+
+- The open-transactions notice works without `VIEW SERVER STATE`.
+
 ## 1.0.2 - 2026-12-17
 
 ### Fixed
