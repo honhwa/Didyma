@@ -29,30 +29,30 @@ public partial class QueryDemo : UserControl
         MarkBrush = Solid(0x8E88C0), DimBrush = Solid(0x3A3285), SelectionBrush = Solid(0x8C7BFF, 0x40);
 
     private static readonly HashSet<string> Keywords = new() { "SELECT", "FROM", "JOIN", "AS", "ON" };
-    private static readonly HashSet<string> Aliases = new() { "SOH", "C" };
+    private static readonly HashSet<string> Aliases = new() { "FL", "A" };
 
-    // Sample names from Microsoft's public AdventureWorks schema. Each list is what Didyma shows
-    // after "FROM ", "s", "so" and "soh"; [x] marks the letters the typed text matched.
+    // Names from a made-up airline's operations database. Each list is what Didyma shows after
+    // "FROM ", "f", "fl" and "flg"; [x] marks the letters the typed text matched.
     private static readonly string[][] Tables =
     {
-        new[] { "Address|Person", "AddressType|Person", "AWBuildVersion|dbo", "BillOfMaterials|Production", "BusinessEntity|Person" },
-        new[] { "[S]hift|HumanResources", "[S]tore|Sales", "[S]hipMethod|Purchasing", "[S]alesPerson|Sales", "[S]alesReason|Sales" },
-        new[] { "[S]pecial[O]ffer|Sales", "[S]ales[O]rderDetail|Sales", "[S]ales[O]rderHeader|Sales", "[S]pecial[O]fferProduct|Sales", "[S]ales[O]rderHeaderSalesReason|Sales" },
-        new[] { "[S]ales[O]rder[H]eader|Sales", "[S]ales[O]rder[H]eaderSalesReason|Sales", "Tran[s]acti[o]n[H]istory|Production", "[S]alesTerrit[o]ry[H]istory|Sales", "[S]alesPers[o]nQuota[H]istory|Sales" },
+        new[] { "Aircraft|fleet", "AircraftType|fleet", "Airport|ops", "BaggageTag|ops", "Booking|crm" },
+        new[] { "[F]are|crm", "[F]leetPlan|fleet", "[F]lightLeg|ops", "[F]lightLegStatus|ops", "[F]uelLog|fleet" },
+        new[] { "[F]light[L]eg|ops", "[F]light[L]egStatus|ops", "[F]light[L]egCrew|crew", "[Fl]eetPlan|fleet", "[F]ue[l]Log|fleet" },
+        new[] { "[F]light[L]e[g]|ops", "[F]light[L]e[g]Status|ops", "[F]light[L]e[g]Crew|crew", "[F]ue[l]Lo[g]|fleet", "[Fl]eetPlan[G]roup|fleet" },
     };
 
     private static readonly string[] Joins =
     {
-        "Customer AS C ON C.CustomerID = SOH.CustomerID|foreign key",
-        "SalesOrderDetail AS SOD ON SOD.SalesOrderID = SOH.SalesOrderID|foreign key",
-        "SalesPerson AS SP ON SP.BusinessEntityID = SOH.SalesPersonID|foreign key",
-        "SalesTerritory AS ST ON ST.TerritoryID = SOH.TerritoryID|foreign key",
+        "Aircraft AS A ON A.AircraftId = FL.AircraftId|foreign key",
+        "Airport AS AP ON AP.AirportCode = FL.OriginCode|foreign key",
+        "Booking AS B ON B.FlightLegId = FL.FlightLegId|foreign key",
+        "FlightLegCrew AS FLC ON FLC.FlightLegId = FL.FlightLegId|foreign key",
     };
 
     private static readonly string[] Columns =
-        "SalesOrderID RevisionNumber OrderDate DueDate ShipDate Status OnlineOrderFlag SalesOrderNumber PurchaseOrderNumber AccountNumber CustomerID SalesPersonID TerritoryID BillToAddressID ShipToAddressID ShipMethodID CreditCardID CreditCardApprovalCode CurrencyRateID SubTotal TaxAmt Freight TotalDue Comment rowguid ModifiedDate"
-            .Split(' ').Select(c => "SOH." + c)
-            .Concat("CustomerID PersonID StoreID TerritoryID AccountNumber rowguid ModifiedDate".Split(' ').Select(c => "C." + c))
+        "FlightLegId FlightNumber OriginCode DestinationCode ScheduledDeparture ScheduledArrival ActualDeparture ActualArrival GateCode Status DelayMinutes SeatsSold LoadFactor AircraftId CreatedAt ModifiedAt"
+            .Split(' ').Select(c => "FL." + c)
+            .Concat("AircraftId TailNumber Model Seats FirstFlight HomeBase".Split(' ').Select(c => "A." + c))
             .ToArray();
 
     private static readonly Geometry TableIcon = Frozen(Geometry.Parse("M0.5,0.5 H11.5 V9.5 H0.5 Z M0.5,3.5 H11.5 M4.5,3.5 V9.5"));
@@ -116,7 +116,7 @@ public partial class QueryDemo : UserControl
     public void ShowStill()
     {
         Stop();
-        Reset("SELECT *", "FROM soh");
+        Reset("SELECT *", "FROM flg");
         Scene(0);
         OpenList(5, Tables[3], join: false);
     }
@@ -157,7 +157,7 @@ public partial class QueryDemo : UserControl
         token.ThrowIfCancellationRequested();
     }
 
-    /// <summary>FROM soh: the list follows each letter, Enter writes the table with its alias.</summary>
+    /// <summary>FROM flg: the list follows each letter, Enter writes the table with its alias.</summary>
     private async Task InitialsAsync(CancellationToken token)
     {
         await Pause(500, token);
@@ -166,12 +166,12 @@ public partial class QueryDemo : UserControl
         for (var i = 1; i < Tables.Length; i++)
         {
             await Pause(i == 1 ? 650 : 320, token);
-            Key("soh"[i - 1]);
+            Key("flg"[i - 1]);
             OpenList(5, Tables[i], join: false);
         }
 
         await Pause(1500, token);
-        Commit(5, "Sales.SalesOrderHeader AS SOH");
+        Commit(5, "ops.FlightLeg AS FL");
         await Pause(1700, token);
     }
 
@@ -181,7 +181,7 @@ public partial class QueryDemo : UserControl
         await TypeAsync("\nJOIN ", token);
         OpenList(5, Joins, join: true);
         await Pause(2100, token);
-        Commit(5, "Sales.Customer AS C ON C.CustomerID = SOH.CustomerID");
+        Commit(5, "fleet.Aircraft AS A ON A.AircraftId = FL.AircraftId");
         await Pause(1800, token);
     }
 

@@ -46,7 +46,7 @@ internal static class SettingsCatalog
         new SettingSection("Aliases and joins", "How picked tables, columns and joins are written.",
             "M2.5 5.5h4v5h-4z M9.5 5.5h4v5h-4z M6.5 8h3", new[]
             {
-                new SettingItem(nameof(DidymaSettings.AutoAlias), "Give picked tables an alias", "dbo.SalesOrderDetail AS SOD"),
+                new SettingItem(nameof(DidymaSettings.AutoAlias), "Give picked tables an alias", "ops.FlightLeg AS FL"),
                 new SettingItem(nameof(DidymaSettings.UpperCaseAlias), "Upper-case aliases", "SOD rather than sod.", nameof(DidymaSettings.AutoAlias)),
                 new SettingItem(nameof(DidymaSettings.AliasWithAs), "Write AS before the alias", "dbo.Orders AS O rather than dbo.Orders O.", nameof(DidymaSettings.AutoAlias)),
                 new SettingItem(nameof(DidymaSettings.AliasRules), "Your own aliases",
