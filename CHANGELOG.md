@@ -16,6 +16,13 @@ VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged 
 
 - Query history: group the runs by day, status, source, server, user or database; a folded group
   stays folded while new runs come in.
+- Results grid: *Export to Excel…* streams a whole result set, millions of rows included, to an
+  `.xlsx` with real numbers and dates, continuing on a new sheet every 1,048,576 rows.
+- Results grid: *Send to #temp Table…* loads the selected cells into a `#temp` table in the query
+  window's own session.
+- Data viewer: binary values as a hex dump, images and PDF pages shown in place, text stored in
+  `varbinary` decoded, and the original file saved with its extension; binary values up to the
+  Maximum Characters Retrieved setting now arrive whole instead of at half of it.
 
 ### Changed
 
