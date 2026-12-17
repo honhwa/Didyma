@@ -174,7 +174,7 @@ public static class PlanAnalyzer
                 {
                     var columns = relOp.Elements(Ns + "OutputList").Elements(Ns + "ColumnReference").Select(c => (string?)c.Attribute("Column")).OfType<string>().Distinct().ToList();
                     var seekIndex = SeekIndex(relOp);
-                    Add(FindingKind.Lookup, $"{name} on {target}, {(actual ? "" : "about ")}{N(executions)} {(executions == 1 ? "execution" : "executions")}",
+                    Add(FindingKind.Lookup, $"{name} on {target}, {(actual ? "" : "about ")}{N(executions)} {(Math.Round(executions) == 1 ? "execution" : "executions")}",
                         columns.Count == 0
                             ? $"Each row the seek finds costs another read of the table: make {seekIndex ?? "the index it seeks on"} cover the query."
                             : $"Add {string.Join(", ", columns)} to the INCLUDE list of {seekIndex ?? "the index the query seeks on"} so the seek covers the query without a lookup per row.",
@@ -350,5 +350,6 @@ public static class PlanAnalyzer
         return Unbracket(dot >= 0 ? expression.Substring(dot + 2) : expression);
     }
 
-    private static string Flatten(string text) => Regex.Replace(text, @"\s+", " ").Trim();
+    // A statement after another on the same line keeps the separator in front of it in the plan.
+    private static string Flatten(string text) => Regex.Replace(text, @"\s+", " ").Trim().TrimStart(';', ' ');
 }

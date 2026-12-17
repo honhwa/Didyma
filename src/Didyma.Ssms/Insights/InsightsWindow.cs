@@ -333,7 +333,7 @@ internal sealed class InsightsControl : UserControl
         text.Children.Add(new TextBlock { Text = finding.Advice, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
         if (finding.Fix is { } fix)
         {
-            var copy = new Button { Content = "Copy", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, Cursor = Cursors.Hand, ToolTip = "Copy the statement" };
+            var copy = new Button { Content = "Copy", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top, Cursor = Cursors.Hand, ToolTip = "Copy the statement", Background = Brand.AccentBrush, Foreground = Brushes.White, BorderThickness = new Thickness(0) };
             copy.Click += (_, _) => Clipboard.SetText(fix);
             var code = new TextBox
             {
