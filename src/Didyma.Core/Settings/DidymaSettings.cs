@@ -81,6 +81,12 @@ public sealed class DidymaSettings
     public bool HoverInfo { get; set; } = true;
     public bool NamedRegions { get; set; } = true;
 
+    /// <summary>After each run, read what it cost (CPU, reads, waits) from the window's session.</summary>
+    public bool InsightsRunCost { get; set; } = true;
+
+    /// <summary>Show the run's cost as one line in the SSMS status bar.</summary>
+    public bool InsightsStatusBar { get; set; } = true;
+
     public bool AutosaveQueries { get; set; } = true;
     public int AutosaveSeconds { get => _autosaveSeconds; set => _autosaveSeconds = Math.Max(5, Math.Min(3600, value)); }
     public bool OfferRestoreAfterCrash { get; set; } = true;

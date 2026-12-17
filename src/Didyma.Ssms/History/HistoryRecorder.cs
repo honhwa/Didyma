@@ -30,6 +30,9 @@ internal static class HistoryRecorder
     /// <summary>The entry of the run each query window has going, until its result arrives.</summary>
     private static readonly ConditionalWeakTable<object, string> s_running = new();
 
+    /// <summary>The entry of each query window's last finished run, until its cost arrives.</summary>
+    private static readonly ConditionalWeakTable<object, string> s_finished = new();
+
     public static QueryHistory History => Store.Value;
 
     public static void Start(DTE dte)
@@ -43,6 +46,7 @@ internal static class HistoryRecorder
             if (!cancel) Record(dte);
         };
         Execution.RunWatcher.Completed += OnCompleted;
+        Execution.RunWatcher.Measured += OnMeasured;
         Log.Info("Query history is recording.");
     }
 
@@ -51,7 +55,17 @@ internal static class HistoryRecorder
     {
         if (!s_running.TryGetValue(editor, out var id)) return;
         s_running.Remove(editor);
+        s_finished.Remove(editor);
+        s_finished.Add(editor, id);
         Write(() => History.Complete(id, HistoryEntry.StatusOf(result), elapsed), "A query's result could not be added to the history.");
+    }
+
+    /// <summary>The run's CPU and logical reads go onto its entry, when Query Insights could read them.</summary>
+    private static void OnMeasured(object editor, Didyma.Core.Insights.RunCost cost)
+    {
+        if (!s_finished.TryGetValue(editor, out var id)) return;
+        s_finished.Remove(editor);
+        if (cost is { CpuMs: { } cpu, LogicalReads: { } reads }) Write(() => History.RecordCost(id, cpu, reads), "A query's cost could not be added to the history.");
     }
 
     private static readonly object WriteGate = new();

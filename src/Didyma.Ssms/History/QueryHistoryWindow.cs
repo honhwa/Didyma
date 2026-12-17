@@ -37,12 +37,23 @@ public sealed class QueryHistoryWindow : ToolWindowPane
 /// <summary>One row of the history grid.</summary>
 internal sealed class HistoryRow
 {
-    public HistoryRow(HistoryEntry entry)
+    /// <param name="outlier">Why the run's cost is far above the earlier runs of the same query (see CostOutliers); null when it is not.</param>
+    public HistoryRow(HistoryEntry entry, string? outlier = null)
     {
         Entry = entry;
         QueryText = Flatten(entry.Text);
         ExecutedOn = entry.StartedUtc.ToLocalTime();
+        Outlier = outlier;
     }
+
+    public string? Outlier { get; }
+    public bool IsOutlier => Outlier is not null;
+    public long CpuMs => Entry.CpuMs ?? -1;
+    public long LogicalReads => Entry.LogicalReads ?? -1;
+
+    // The note starts with "CPU" and names "reads" for the measures that are far above.
+    public string Cpu => Entry.CpuMs is { } cpu ? (Outlier?.StartsWith("CPU", StringComparison.Ordinal) == true ? "\u25B2 " : "") + cpu.ToString("N0", CultureInfo.CurrentCulture) : "";
+    public string Reads => Entry.LogicalReads is { } reads ? (Outlier?.Contains("reads") == true ? "\u25B2 " : "") + reads.ToString("N0", CultureInfo.CurrentCulture) : "";
 
     public HistoryEntry Entry { get; }
     public string QueryText { get; }
@@ -121,7 +132,7 @@ internal sealed class HistoryGroupName : IValueConverter
 
 /// <summary>
 /// The query history: a toolbar with search, period, grouping, CSV export and clear; a grid of runs with
-/// their result, size, time, duration, source, server, user and database; and the selected
+/// their result, size, time, duration, CPU, reads, source, server, user and database; and the selected
 /// query in full, coloured, with line numbers. Double-click opens a query in a new window.
 /// </summary>
 internal sealed class QueryHistoryControl : UserControl
@@ -471,6 +482,17 @@ internal sealed class QueryHistoryControl : UserControl
         var duration = Text("Duration", nameof(HistoryRow.Duration), new DataGridLength(95), 70);
         duration.SortMemberPath = nameof(HistoryRow.DurationMs);
         _grid.Columns.Add(duration);
+        // Query Insights' measures; a run far above the earlier runs of the same query is bold, with why in its tooltip.
+        foreach (var (title, text, sort) in new[] { ("CPU (ms)", nameof(HistoryRow.Cpu), nameof(HistoryRow.CpuMs)), ("Reads", nameof(HistoryRow.Reads), nameof(HistoryRow.LogicalReads)) })
+        {
+            var cost = Text(title, text, new DataGridLength(85), 60, alignRight: true);
+            cost.SortMemberPath = sort;
+            var outlier = new DataTrigger { Binding = new Binding(nameof(HistoryRow.IsOutlier)), Value = true };
+            outlier.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.Bold));
+            outlier.Setters.Add(new Setter(ToolTipProperty, new Binding(nameof(HistoryRow.Outlier))));
+            cost.ElementStyle.Triggers.Add(outlier);
+            _grid.Columns.Add(cost);
+        }
         foreach (var name in new[] { nameof(HistoryRow.Source), nameof(HistoryRow.Server), nameof(HistoryRow.User), nameof(HistoryRow.Database) })
         {
             var column = Text(name, name, new DataGridLength(1, DataGridLengthUnitType.Star), 80);
@@ -645,7 +667,8 @@ internal sealed class QueryHistoryControl : UserControl
             var since = Periods[_period].Since(DateTime.Now)?.ToUniversalTime();
             var found = HistoryRecorder.History.Search(_search.Text, MaxShown, since);
             var keep = Selected?.Id;
-            var rows = _rows = found.Select(e => new HistoryRow(e)).ToList();
+            var outliers = HistoryRecorder.History.Outliers();
+            var rows = _rows = found.Select(e => new HistoryRow(e, outliers.TryGetValue(e.Id, out var why) ? why : null)).ToList();
             var view = CollectionViewSource.GetDefaultView(rows);
             var sorted = _grid.Columns.FirstOrDefault(c => c.SortDirection is not null);
             var direction = sorted?.SortDirection;
