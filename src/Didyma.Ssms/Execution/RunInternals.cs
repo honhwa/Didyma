@@ -84,6 +84,9 @@ internal sealed class RunInternals
     }
 
     /// <summary>The session id (SPID) of the window's own connection; null when it has none open.</summary>
-    public int? SessionId(object editor) =>
-        _connection.GetValue(editor) is SqlConnection { State: ConnectionState.Open } connection ? connection.ServerProcessId : null;
+    public int? SessionId(object editor) => Connection(editor)?.ServerProcessId;
+
+    /// <summary>The window's own connection, its session; null when it has none open.</summary>
+    public SqlConnection? Connection(object editor) =>
+        _connection.GetValue(editor) is SqlConnection { State: ConnectionState.Open } connection ? connection : null;
 }

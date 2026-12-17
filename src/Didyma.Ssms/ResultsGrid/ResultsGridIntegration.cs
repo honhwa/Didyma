@@ -45,6 +45,7 @@ internal static class ResultsGridIntegration
             if (((IServiceProvider)package).GetService(typeof(IMenuCommandService)) is IMenuCommandService commands)
             {
                 CopyAsCommands.Register(commands, package);
+                ExportCommands.Register(commands, package);
                 GridFindCommand.Register(commands, package);
                 CellViewerWindow.Register(commands, package);
             }

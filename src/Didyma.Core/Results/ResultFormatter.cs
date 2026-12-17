@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using Didyma.Core.Completion;
 
 namespace Didyma.Core.Results;
 
@@ -123,18 +124,36 @@ public static partial class ResultFormatter
     /// <summary>A #temp table with the result's own column types, filled with the rows.</summary>
     public static string TempTable(ResultTable table, string name)
     {
+        var sql = CreateTempTable(table, name);
+        var inserts = Inserts(table, name);
+        return inserts.Length == 0 ? sql : sql + "\r\n\r\n" + inserts;
+    }
+
+    /// <summary>
+    /// Drops the #temp table when the session has one and creates it with the result's own column
+    /// types, every column NULL. The OBJECT_ID check works on every version, DROP TABLE IF EXISTS only from 2016.
+    /// </summary>
+    /// <param name="name">As SQL takes it, see <see cref="TempTableName"/>.</param>
+    public static string CreateTempTable(ResultTable table, string name)
+    {
         var names = UniqueNames(table.Columns);
         var sql = new StringBuilder();
-        sql.Append("IF OBJECT_ID('tempdb..").Append(name).Append("') IS NOT NULL DROP TABLE ").Append(name).Append(";\r\n\r\n");
+        sql.Append("IF OBJECT_ID('tempdb..").Append(name.Replace("'", "''")).Append("') IS NOT NULL DROP TABLE ").Append(name).Append(";\r\n\r\n");
         sql.Append("CREATE TABLE ").Append(name).Append("\r\n(\r\n");
         for (var c = 0; c < names.Count; c++)
         {
             sql.Append("    ").Append(Bracketed(names[c])).Append(' ').Append(ColumnType(table.Types[c])).Append(" NULL").Append(c < names.Count - 1 ? ",\r\n" : "\r\n");
         }
 
-        sql.Append(");");
-        var inserts = Inserts(table, name);
-        return inserts.Length == 0 ? sql.ToString() : sql.Append("\r\n\r\n").Append(inserts).ToString();
+        return sql.Append(");").ToString();
+    }
+
+    /// <summary>A typed #temp table name as SQL takes it: trimmed, # added when missing, bracketed only where needed ("Order Lines" is [#Order Lines]); null when it is empty.</summary>
+    public static string? TempTableName(string typed)
+    {
+        var name = typed.Trim();
+        if (name.TrimStart('#').Length == 0) return null;
+        return SqlIdentifier.Quote(name[0] == '#' ? name : "#" + name);
     }
 
     /// <summary>A cell as a T-SQL literal of its column's type.</summary>

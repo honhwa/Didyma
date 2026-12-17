@@ -12,6 +12,7 @@ namespace Didyma.Ssms.Safety;
 /// Query.Execute (F5, Ctrl+E, the Execute button) through DTE's BeforeExecute and analyses what
 /// will run: the selection, or else the whole window. Cancel sets CancelDefault, which makes the
 /// shell drop the command before it reaches the query window, so nothing is sent to the server.
+/// A window whose results an Excel export or a #temp send is still reading does not run either.
 /// </summary>
 internal static class ExecutionGuard
 {
@@ -26,7 +27,7 @@ internal static class ExecutionGuard
         s_executeEvents = dte.Events.CommandEvents[execute.Guid, execute.ID];
         s_executeEvents.BeforeExecute += (string guid, int id, object customIn, object customOut, ref bool cancel) =>
         {
-            if (!cancel && !MayRun(dte)) cancel = true;
+            if (!cancel && (ResultsGrid.ExportCommands.BlocksRun() || !MayRun(dte))) cancel = true;
         };
     }
 

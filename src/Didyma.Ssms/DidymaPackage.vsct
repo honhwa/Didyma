@@ -225,6 +225,20 @@
           <ButtonText>Save Selection As...</ButtonText>
         </Strings>
       </Button>
+      <!-- Reads "Cancel Excel Export" while an export runs (ExportCommands). -->
+      <Button guid="guidDidymaCommandSet" id="ExportToExcelCommand" priority="0x0400" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" />
+        <CommandFlag>TextChanges</CommandFlag>
+        <Strings>
+          <ButtonText>Export to Excel...</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="SendToTempTableCommand" priority="0x0500" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" />
+        <Strings>
+          <ButtonText>Send to #temp Table...</ButtonText>
+        </Strings>
+      </Button>
       <Button guid="guidDidymaCommandSet" id="CopyAsWhereInCommand" priority="0x0540" type="Button">
         <Parent guid="guidDidymaCommandSet" id="GridCopyAsScriptGroup" />
         <Strings>
@@ -426,6 +440,8 @@
       <IDSymbol name="GridScriptMenu" value="0x02F3" />
       <IDSymbol name="GridScriptGroup" value="0x02F4" />
       <IDSymbol name="ViewCellCommand" value="0x0215" />
+      <IDSymbol name="ExportToExcelCommand" value="0x0216" />
+      <IDSymbol name="SendToTempTableCommand" value="0x0217" />
       <IDSymbol name="ReopenClosedTabCommand" value="0x0300" />
       <IDSymbol name="RecentlyClosedCommand" value="0x0301" />
       <IDSymbol name="JumpToMatchingKeywordCommand" value="0x0400" />
