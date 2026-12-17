@@ -24,6 +24,7 @@ internal static class PackageIds
     public const int AddSemicolonsCommandId = 0x0107;
     public const int FormatStatementCommandId = 0x0108;
     public const int ExpandWildcardsCommandId = 0x0109;
+    public const int DocumentOutlineCommandId = 0x010A;
 
     /// <summary>Results grid right-click > Didyma > Copy as.</summary>
     public const int CopyAsCsvCommandId = 0x0200;

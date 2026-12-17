@@ -13,6 +13,9 @@ internal sealed class EditorTracker : IWpfTextViewCreationListener
 {
     private static WeakReference<IWpfTextView>? s_last;
 
+    /// <summary>Raised on the UI thread when another SQL editor gets focus.</summary>
+    public static event Action? FocusChanged;
+
     public static IWpfTextView? LastFocused =>
         s_last is not null && s_last.TryGetTarget(out var view) && !view.IsClosed ? view : null;
 
@@ -23,5 +26,9 @@ internal sealed class EditorTracker : IWpfTextViewCreationListener
         if (textView.HasAggregateFocus) s_last = new WeakReference<IWpfTextView>(textView);
     }
 
-    private static void OnFocus(object sender, EventArgs e) => s_last = new WeakReference<IWpfTextView>((IWpfTextView)sender);
+    private static void OnFocus(object sender, EventArgs e)
+    {
+        s_last = new WeakReference<IWpfTextView>((IWpfTextView)sender);
+        FocusChanged?.Invoke();
+    }
 }

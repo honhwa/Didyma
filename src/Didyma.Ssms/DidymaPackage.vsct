@@ -81,6 +81,12 @@
           <ButtonText>Pocket: Clipboard, Library, History</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidDidymaCommandSet" id="DocumentOutlineCommand" priority="0x0040" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
+        <Strings>
+          <ButtonText>Document Outline</ButtonText>
+        </Strings>
+      </Button>
       <Button guid="guidDidymaCommandSet" id="GoToDefinitionCommand" priority="0x0050" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaNavigateGroup" />
         <Strings>
@@ -387,6 +393,7 @@
       <IDSymbol name="AddSemicolonsCommand" value="0x0107" />
       <IDSymbol name="FormatStatementCommand" value="0x0108" />
       <IDSymbol name="ExpandWildcardsCommand" value="0x0109" />
+      <IDSymbol name="DocumentOutlineCommand" value="0x010A" />
       <IDSymbol name="GridDidymaGroup" value="0x1100" />
       <IDSymbol name="GridDidymaMenu" value="0x1110" />
       <IDSymbol name="GridDidymaMenuGroup" value="0x1120" />
