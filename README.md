@@ -33,6 +33,7 @@ learn what comes next.
 | **Procedures** | `EXEC` lists the database's procedures and the common system ones; Tab writes one named argument per parameter with its type, and `@` inside the call offers the parameters not written yet. The line above the caret shows procedure and user function parameters as you type. |
 | **Clauses that write themselves** | `OPTION (` lists the query hints, `GROUP BY` offers all non-aggregated columns in one item, and inside `INSERT … VALUES (` the line above the caret says which column the value goes to. |
 | **Tab does the typing** | `SELECT *` + Tab writes the columns of that query's tables. `INSERT INTO table` + Tab writes a typed column/`VALUES` template that skips identity, computed and temporal columns; `UPDATE table` + Tab writes a `SET` line per column, each set to itself, and an open `WHERE` on the key, so nothing runs by accident. A badge under the caret tells you what Tab will do before you press it. |
+| **Pick Columns** | *Didyma › Pick Columns…* opens a search box at the caret over the columns of the query there, grouped by table with their types, `#temp` tables and CTEs included. `Space` ticks a column, `Ctrl+A` every column shown, and `Enter` writes them in the order you ticked them, with aliases where completion would write them. Works in the select list, `WHERE`, `GROUP BY`, `ORDER BY` and an `INSERT` column list (unqualified there). |
 | **Unwrap sp_executesql** | *Didyma › Unwrap sp_executesql* turns a call captured from Profiler, Extended Events or an ORM into `DECLARE`s with their values and the statement itself, ready to run. |
 | **70 snippets, and yours** | `createtemp`, `trantry`, `merge`, `dedupe`, `topn`, `blocking`, `waits`, `missingidx`, `backups` and more, in 11 categories, offered in the completion list where a statement begins. Every snippet is a `.sql` file you can edit. |
 | **The Pocket** (`Ctrl+Shift+V`) | One search box over everything you copied anywhere (kept in memory only), your snippet library and your query history. Enter inserts at the caret; `Ctrl+S` saves a selection to the library under a name and category. |
@@ -45,7 +46,7 @@ learn what comes next.
 | **Your way** | *Didyma › Settings* opens Didyma's own settings window: sections for completion, aliases and joins, Tab, the editor, the catalog, history, safety and the results grid, a search over every setting, and each change saved as you make it. |
 | **Editor navigation** | The name or `@variable` at the caret lights up wherever its batch uses it, and `BEGIN`, `END` or `CASE` lights up its partner. Hover a table, alias, column, function or variable to see its columns, type or signature. Statements can be selected, stepped through and run one at a time, aliases and variables renamed with `F2`, and `--region name` … `--endregion` blocks fold. |
 
-Coming next: snippets with several fields to Tab through, alias rules, a column picker, send a selection
+Coming next: snippets with several fields to Tab through, alias rules, send a selection
 straight to a `#temp` table, streamed Excel export for millions of rows, and AI agents.
 
 ## Install

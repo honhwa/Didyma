@@ -102,10 +102,13 @@ public static class TabExpander
                 (prefixed ? SqlIdentifier.Quote(t.Qualifier) + "." : "") + SqlIdentifier.Quote(c.Name)))
             .ToList();
 
-        var separator = columns.Count <= OneLineColumns ? ", " : "," + NewLine(text) + IndentTo(text, start);
-        var list = string.Join(separator, columns);
+        var list = ColumnList(text, start, columns);
         return new TextEdit(start, star.End - start, list, start + list.Length, 0, $"write the {columns.Count} columns");
     }
+
+    /// <summary>A few columns on one line; more one per line, aligned under the first at <paramref name="start"/>.</summary>
+    internal static string ColumnList(string text, int start, IReadOnlyList<string> columns) =>
+        string.Join(columns.Count <= OneLineColumns ? ", " : "," + NewLine(text) + IndentTo(text, start), columns);
 
     /// <summary>A star right after SELECT, DISTINCT, ALL, a select-list comma, or TOP (n).</summary>
     private static bool IsSelectListStart(string text, List<Token> sig, int index, int starStart)

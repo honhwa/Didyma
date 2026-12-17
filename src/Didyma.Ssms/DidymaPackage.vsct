@@ -84,6 +84,12 @@
           <ButtonText>Go to Definition</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidDidymaCommandSet" id="PickColumnsCommand" priority="0x0160" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Strings>
+          <ButtonText>Pick Columns...</ButtonText>
+        </Strings>
+      </Button>
       <Button guid="guidDidymaCommandSet" id="UnwrapExecuteSqlCommand" priority="0x0300" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
         <Strings>
@@ -400,6 +406,7 @@
       <IDSymbol name="ExecuteStatementCommand" value="0x0404" />
       <IDSymbol name="RenameCommand" value="0x0405" />
       <IDSymbol name="DidymaNavigateGroup" value="0x04F0" />
+      <IDSymbol name="PickColumnsCommand" value="0x0600" />
     </GuidSymbol>
     <!-- SSMS's SQL Query Editor (SQLEditors.pkgdef, Editors\{B5A506EB-…}): the key binding scope of query windows. -->
     <GuidSymbol name="guidSqlQueryEditor" value="{B5A506EB-11BE-4782-9A18-21265C2CA0B4}" />
