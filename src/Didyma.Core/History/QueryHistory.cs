@@ -18,8 +18,10 @@ public enum RunStatus
 
 /// <param name="Id">Ties the run's result, which arrives later, to its entry.</param>
 /// <param name="Source">The query window's document name, such as SQLQuery2.sql.</param>
+/// <param name="CpuMs">The run's server CPU, from Query Insights; null when it was not measured.</param>
+/// <param name="LogicalReads">The run's logical reads, from Query Insights; null when they were not measured.</param>
 public sealed record HistoryEntry(DateTime StartedUtc, string Server, string Database, string Login, string Text,
-    string Id = "", RunStatus Status = RunStatus.Unknown, long? DurationMs = null, string Source = "")
+    string Id = "", RunStatus Status = RunStatus.Unknown, long? DurationMs = null, string Source = "", long? CpuMs = null, long? LogicalReads = null)
 {
     /// <summary>The query's size in bytes, as UTF-8.</summary>
     public int Size => Encoding.UTF8.GetByteCount(Text);
@@ -35,17 +37,20 @@ public sealed record HistoryEntry(DateTime StartedUtc, string Server, string Dat
 }
 
 /// <summary>
-/// Every query run, newest first, kept in one tab-separated file: one entry per line, and a
-/// run's result appended later as a short "~" line, so a crash loses at most the line being
-/// written. Loaded once, searched in memory, trimmed to the retention on load. Thread-safe.
+/// Every query run, newest first, kept in one tab-separated file: one entry per line, a run's
+/// result appended later as a short "~" line and its cost as a "$" line, so a crash loses at
+/// most the line being written. Versions before 1.1 skip "$" lines, so the file stays theirs
+/// to read. Loaded once, searched in memory, trimmed to the retention on load. Thread-safe.
 /// </summary>
 public sealed class QueryHistory
 {
     private const string ResultMark = "~";
+    private const string CostMark = "$";
 
     private readonly string _path;
     private readonly object _gate = new();
     private readonly List<HistoryEntry> _entries; // oldest first
+    private IReadOnlyDictionary<string, string>? _outliers;
 
     public QueryHistory(string path, TimeSpan retention, int maxEntries, DateTime? nowUtc = null)
     {
@@ -57,14 +62,18 @@ public sealed class QueryHistory
         var byId = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var line in lines)
         {
-            if (line.StartsWith(ResultMark + "\t", StringComparison.Ordinal))
+            if (line.StartsWith(ResultMark + "\t", StringComparison.Ordinal) || line.StartsWith(CostMark + "\t", StringComparison.Ordinal))
             {
-                // A run's result: applied to its entry.
+                // A run's result or cost: applied to its entry.
                 var parts = line.Split('\t');
-                if (parts.Length == 4 && byId.TryGetValue(parts[1], out var index) && Enum.TryParse(parts[2], out RunStatus status) &&
-                    long.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ms))
+                if (parts.Length != 4 || !byId.TryGetValue(parts[1], out var index)) continue;
+                if (parts[0] == ResultMark && Enum.TryParse(parts[2], out RunStatus status) && Long(parts[3]) is { } ms)
                 {
                     loaded[index] = loaded[index] with { Status = status, DurationMs = ms };
+                }
+                else if (parts[0] == CostMark && Long(parts[2]) is { } cpu && Long(parts[3]) is { } reads)
+                {
+                    loaded[index] = loaded[index] with { CpuMs = cpu, LogicalReads = reads };
                 }
 
                 continue;
@@ -77,10 +86,11 @@ public sealed class QueryHistory
 
         var kept = loaded.Where(e => e.StartedUtc >= cutoff).ToList();
         _entries = kept.Skip(Math.Max(0, kept.Count - maxEntries)).ToList();
-        if (_entries.Count != lines.Length && File.Exists(path))
+        var folded = _entries.SelectMany(Lines).ToList();
+        if (folded.Count != lines.Length && File.Exists(path))
         {
             // Results folded in, old entries and torn lines dropped.
-            File.WriteAllLines(path, _entries.Select(Serialize), new UTF8Encoding(false));
+            File.WriteAllLines(path, folded, new UTF8Encoding(false));
         }
     }
 
@@ -121,12 +131,37 @@ public sealed class QueryHistory
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>Records the server CPU and logical reads of the run of entry <paramref name="id"/>.</summary>
+    public void RecordCost(string id, long cpuMs, long logicalReads)
+    {
+        lock (_gate)
+        {
+            var index = _entries.FindLastIndex(e => e.Id == id);
+            if (index < 0) return;
+            _entries[index] = _entries[index] with { CpuMs = cpuMs, LogicalReads = logicalReads };
+            _outliers = null;
+            File.AppendAllText(_path, CostLine(_entries[index]) + "\n", new UTF8Encoding(false));
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>The runs far above the median cost of the earlier runs of the same query (see <see cref="CostOutliers"/>), by id, with why.</summary>
+    public IReadOnlyDictionary<string, string> Outliers()
+    {
+        lock (_gate)
+        {
+            return _outliers ??= CostOutliers.Find(_entries);
+        }
+    }
+
     /// <summary>Forgets every entry and deletes the file.</summary>
     public void Clear()
     {
         lock (_gate)
         {
             _entries.Clear();
+            _outliers = null;
             if (File.Exists(_path)) File.Delete(_path);
         }
 
@@ -188,6 +223,18 @@ public sealed class QueryHistory
     public static string Serialize(HistoryEntry e) => string.Join("\t",
         e.StartedUtc.ToString("o", CultureInfo.InvariantCulture), Escape(e.Server), Escape(e.Database), Escape(e.Login), Escape(e.Text),
         e.Id, e.Status.ToString(), e.DurationMs?.ToString(CultureInfo.InvariantCulture) ?? "", Escape(e.Source));
+
+    /// <summary>The "$" line with the run's cost: its own line, so the entry line keeps the nine fields older versions read.</summary>
+    internal static string CostLine(HistoryEntry e) => string.Join("\t", CostMark, e.Id,
+        (e.CpuMs ?? 0).ToString(CultureInfo.InvariantCulture), (e.LogicalReads ?? 0).ToString(CultureInfo.InvariantCulture));
+
+    private static IEnumerable<string> Lines(HistoryEntry e)
+    {
+        yield return Serialize(e);
+        if (e.CpuMs is not null && e.Id.Length > 0) yield return CostLine(e);
+    }
+
+    private static long? Long(string text) => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : null;
 
     /// <summary>Null for a line that is not an entry (a torn last line, a hand edit). Lines written before runs had a result have five fields.</summary>
     public static HistoryEntry? Parse(string line)

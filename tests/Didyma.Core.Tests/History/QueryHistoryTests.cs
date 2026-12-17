@@ -111,6 +111,50 @@ public sealed class QueryHistoryTests : IDisposable
         Assert.False(File.Exists(_path));
     }
 
+    [Fact]
+    public void A_run_cost_arrives_after_its_result_and_survives_a_reload_on_a_line_of_its_own()
+    {
+        var history = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        var added = history.Add(Entry("select * from ops.FlightLeg", 1));
+        history.Complete(added.Id, RunStatus.Succeeded, TimeSpan.FromMilliseconds(2140));
+        history.RecordCost(added.Id, 840, 45210);
+
+        var reloaded = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        var entry = Assert.Single(reloaded.Search(null, 10));
+        Assert.Equal((RunStatus.Succeeded, 2140L, 840L, 45210L), (entry.Status, entry.DurationMs!.Value, entry.CpuMs!.Value, entry.LogicalReads!.Value));
+
+        // Folded: the entry keeps the nine fields older versions read, the cost follows as a "$" line they skip.
+        var lines = File.ReadAllLines(_path);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal(9, lines[0].Split('\t').Length);
+        Assert.Equal($"${'\t'}{added.Id}\t840\t45210", lines[1]);
+        Assert.Null(QueryHistory.Parse(lines[1]));
+        var written = File.GetLastWriteTimeUtc(_path);
+        _ = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        Assert.Equal(written, File.GetLastWriteTimeUtc(_path)); // a folded file is left alone
+    }
+
+    [Fact]
+    public void A_run_far_above_the_median_of_the_same_query_is_flagged()
+    {
+        var history = new QueryHistory(_path, TimeSpan.FromDays(60), 1000, Now);
+        void Run(string text, int minutesAgo, long cpu, long reads) => history.RecordCost(history.Add(Entry(text, minutesAgo)).Id, cpu, reads);
+        Run("select * from crm.Booking", 50, 200, 9000);
+        Run("select * from crm.Booking", 40, 220, 10000);
+        Run("select * from crm.Booking", 30, 180, 11000);
+        Run("select * from crm.Booking", 20, 2400, 10500); // CPU 12x
+        Run("select * from crm.Booking", 10, 210, 40000);  // reads 4x
+        Run("select 1", 5, 1, 1);
+        Run("select 1", 4, 1, 1);
+        Run("select 1", 3, 90, 900); // far above, but below the floors
+
+        var outliers = history.Outliers();
+        var runs = history.Search("Booking", 10);
+        Assert.Equal(2, outliers.Count);
+        Assert.Equal("CPU 12x the median of 3 earlier runs", outliers[runs[1].Id]);
+        Assert.Equal("reads 4x the median of 4 earlier runs", outliers[runs[0].Id]);
+    }
+
     [Theory]
     [InlineData("Success", RunStatus.Succeeded)]
     [InlineData("Failure", RunStatus.Failed)]
