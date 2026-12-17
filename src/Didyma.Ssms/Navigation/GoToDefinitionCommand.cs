@@ -65,23 +65,9 @@ internal static class GoToDefinitionCommand
     {
         try
         {
-            await TaskScheduler.Default;
-            string? definition;
-            var builder = new SqlConnectionStringBuilder(connectionString) { InitialCatalog = server.Database ?? "" };
-            using (var connection = new SqlConnection(builder.ConnectionString))
-            {
-                await connection.OpenAsync().ConfigureAwait(false);
-                using var command = new SqlCommand("SELECT OBJECT_DEFINITION(OBJECT_ID(@name))", connection) { CommandTimeout = 15 };
-                command.Parameters.AddWithValue("@name", $"{SqlIdentifier.Quote(server.Object.Schema)}.{SqlIdentifier.Quote(server.Object.Name)}");
-                definition = await command.ExecuteScalarAsync().ConfigureAwait(false) as string;
-            }
-
+            var definition = await ReadAsync(connectionString, server);
             await jtf.SwitchToMainThreadAsync();
-            if (definition is null)
-            {
-                Status($"The definition of {server.Object.Schema}.{server.Object.Name} cannot be read: it is encrypted, or this login may not see it.");
-                return;
-            }
+            if (definition is null) return;
 
             Open(server.Database, Definitions.AsAlter(definition));
         }
@@ -89,6 +75,28 @@ internal static class GoToDefinitionCommand
         {
             Log.Error("The definition could not be read.", ex);
         }
+    }
+
+    /// <summary>A module's text, read off the UI thread on a short connection of our own; null, said on the status bar, when it is hidden.</summary>
+    internal static async Task<string?> ReadAsync(string connectionString, ServerDefinition server)
+    {
+        await TaskScheduler.Default;
+        string? definition;
+        var builder = new SqlConnectionStringBuilder(connectionString) { InitialCatalog = server.Database ?? "" };
+        using (var connection = new SqlConnection(builder.ConnectionString))
+        {
+            await connection.OpenAsync().ConfigureAwait(false);
+            using var command = new SqlCommand("SELECT OBJECT_DEFINITION(OBJECT_ID(@name))", connection) { CommandTimeout = 15 };
+            command.Parameters.AddWithValue("@name", $"{SqlIdentifier.Quote(server.Object.Schema)}.{SqlIdentifier.Quote(server.Object.Name)}");
+            definition = await command.ExecuteScalarAsync().ConfigureAwait(false) as string;
+        }
+
+        if (definition is null)
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            Status($"The definition of {server.Object.Schema}.{server.Object.Name} cannot be read: it is encrypted, or this login may not see it.");
+        }
+        return definition;
     }
 
     /// <summary>A new query window on the same connection, set to the object's database, holding <paramref name="script"/>.</summary>
@@ -114,7 +122,7 @@ internal static class GoToDefinitionCommand
         }
     }
 
-    private static void Status(string text)
+    internal static void Status(string text)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         if (Package.GetGlobalService(typeof(SVsStatusbar)) is IVsStatusbar bar) bar.SetText("Didyma: " + text);

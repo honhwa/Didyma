@@ -73,4 +73,26 @@ public class DefinitionsTests
         Assert.Contains("CONSTRAINT PK_ProductVariant PRIMARY KEY (ProductVariantId)", script);
         Assert.Contains("CONSTRAINT FK_ProductVariant_Product FOREIGN KEY (ProductId) REFERENCES dbo.Product (ProductId)", script);
     }
+
+    [Theory]
+    [InlineData("GO\nALTER PROCEDURE dbo.Refresh|", "ALTER PROCEDURE dbo.Refresh", 'h')]
+    [InlineData("  alter view [sales].[Recent Orders]  |\r\nGO", "alter view [sales].[Recent Orders]", ']')]
+    [InlineData("ALTER FUNCTION Totals|", "ALTER FUNCTION Totals", 's')]
+    public void Alter_header_alone_on_its_line_is_the_tab_target(string marked, string header, char last)
+    {
+        var caret = marked.IndexOf('|');
+        var text = marked.Remove(caret, 1);
+        var target = Definitions.AlterTarget(text, caret);
+        Assert.NotNull(target);
+        Assert.Equal(header, text.Substring(target!.Value.Start, target.Value.Length));
+        Assert.Equal(last, text[target.Value.Name]);
+    }
+
+    [Theory]
+    [InlineData("ALTER TABLE dbo.Orders|")]
+    [InlineData("ALTER PROCEDURE dbo.Refresh| AS")]
+    [InlineData("SELECT 1; ALTER VIEW dbo.V|")]
+    [InlineData("ALTER PROCEDURE |")]
+    public void Anything_else_is_not(string marked) =>
+        Assert.Null(Definitions.AlterTarget(marked.Remove(marked.IndexOf('|'), 1), marked.IndexOf('|')));
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Didyma.Core.Catalog;
 using Didyma.Core.Completion;
 using Didyma.Core.Parsing;
@@ -117,6 +118,27 @@ public static class Definitions
         // CREATE OR ALTER already does both.
         if (create + 2 < tokens.Count && tokens[create + 1].IsKeyword("OR") && tokens[create + 2].IsKeyword("ALTER")) return definition;
         return definition.Substring(0, tokens[create].Start) + "ALTER" + definition.Substring(tokens[create].End);
+    }
+
+    private static readonly Regex AlterHeader = new(
+        @"^[ \t]*(ALTER[ \t]+(?:PROC|PROCEDURE|VIEW|FUNCTION)[ \t]+)((?:\[[^\]]+\]|\w+)(?:\.(?:\[[^\]]+\]|\w+))?)[ \t]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// "ALTER PROCEDURE dbo.Name" alone on its line before the caret: the span Tab replaces with the
+    /// module's current definition, and the last character of the name, for <see cref="Find"/>.
+    /// </summary>
+    public static (int Start, int Length, int Name)? AlterTarget(string text, int caret)
+    {
+        if (caret <= 0 || caret > text.Length) return null;
+        var lineStart = text.LastIndexOf('\n', caret - 1) + 1;
+        var lineEnd = text.IndexOf('\n', caret);
+        if (text.Substring(caret, (lineEnd < 0 ? text.Length : lineEnd) - caret).Trim().Length != 0) return null;
+        var match = AlterHeader.Match(text.Substring(lineStart, caret - lineStart));
+        if (!match.Success) return null;
+        var start = lineStart + match.Groups[1].Index;
+        var name = match.Groups[2];
+        return (start, lineStart + name.Index + name.Length - start, lineStart + name.Index + name.Length - 1);
     }
 
     private static bool Eq(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

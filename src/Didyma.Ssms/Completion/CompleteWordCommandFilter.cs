@@ -115,7 +115,7 @@ internal sealed class CompleteWordCommandFilter : IOleCommandTarget
         ThreadHelper.ThrowIfNotOnUIThread();
         if (_broker.IsCompletionActive(_view)) return false;
         var edit = TabExpansion.Compute(_view);
-        return edit is not null && TabExpansion.Apply(_view, edit);
+        return edit is null ? AlterTemplate.TryStart(_view) : TabExpansion.Apply(_view, edit);
     }
 
     private bool TryOpen()
