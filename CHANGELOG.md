@@ -10,6 +10,27 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
+## 1.3.0 - 2026-12-18
+
+### Added
+
+- **Assistant**: *Didyma › Assistant* (or `Ctrl+Alt+Space`) docks a panel beside the editor for one
+  conversation of voice, typed text and pasted pictures, using your own Gemini API key.
+- It finds tables and columns by the same shorthand Didyma's completion understands and writes T-SQL
+  into the active query window as one undo step, with Undo and Run on it.
+- Only read-only SQL can run, and only after you confirm; *Settings › Assistant* offers ask every
+  time (default), ask only on Production servers, or never run, write only.
+- A data level setting (default 2) decides what the assistant may see, from names only up to sampled
+  values, run outcomes and, at level 3, the first rows of a result with classified columns masked.
+- Voice uses a Gemini Live model, typing and pictures a Gemini text model, both chosen in
+  *Settings › Assistant* from your API key's own model list.
+- *Settings › Assistant*: the API key (encrypted for your Windows user, never in `settings.ini`),
+  the voice and text models, the run-confirmation and data-level choices, and what is sent to Google.
+
+### Changed
+
+- *Settings › About* notes that the Assistant sends what you ask it to Gemini.
+
 ## 1.2.0 - 2026-12-18
 
 ### Added
