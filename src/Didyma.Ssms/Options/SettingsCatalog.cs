@@ -163,6 +163,14 @@ internal static class SettingsCatalog
                     "On a free key Google may use them to improve its products and people may read them; on a key from a billed project it does not.",
                     Kind: SettingKind.Note),
             }),
+        new SettingSection("SQL Search", "Find names and code across a server: Didyma › SQL Search.",
+            "M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9z M10.2 10.2l3.3 3.3", new[]
+            {
+                new SettingItem(nameof(DidymaSettings.SqlSearchIndexOnConnect), "Index procedure and view code when you connect",
+                    "In the background, two databases at a time; afterwards only what changed is read again. Stored in %LOCALAPPDATA%\\Didyma\\catalog\\code when catalogs are kept on disk."),
+                new SettingItem(nameof(DidymaSettings.SqlSearchIncludeJobs), "Include SQL Agent job steps", "Skipped when the login cannot read msdb's jobs."),
+                new SettingItem(nameof(DidymaSettings.SqlSearchPerDatabaseLimit), "Results per database before Show all", null, Kind: SettingKind.Number, Unit: "results"),
+            }),
         new SettingSection("Results grid", "The bar of totals under each grid.",
             "M2.5 3.5h11v9h-11z M2.5 7h11 M6.5 3.5v9", new[]
             {

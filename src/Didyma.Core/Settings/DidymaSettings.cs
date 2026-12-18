@@ -21,6 +21,7 @@ public sealed class DidymaSettings
     private int _aggregatesDecimals = 6;
     private int _longRunSeconds = 10;
     private int _autosaveSeconds = 30;
+    private int _sqlSearchPerDatabaseLimit = 500;
 
     public bool Completion { get; set; } = true;
     public bool OpenOnSpace { get; set; } = true;
@@ -104,6 +105,13 @@ public sealed class DidymaSettings
     public AssistantDataLevel AssistantData { get; set; } = AssistantDataLevel.NamesAndChecks;
     /// <summary>When the assistant may run a statement.</summary>
     public AssistantRunMode AssistantRunMode { get; set; } = AssistantRunMode.AskEveryTime;
+
+    /// <summary>Index a server's code in the background the first time a query window connects to it.</summary>
+    public bool SqlSearchIndexOnConnect { get; set; } = true;
+    /// <summary>Index and search SQL Agent job steps too.</summary>
+    public bool SqlSearchIncludeJobs { get; set; } = true;
+    /// <summary>SQL Search's results per database before "Show all".</summary>
+    public int SqlSearchPerDatabaseLimit { get => _sqlSearchPerDatabaseLimit; set => _sqlSearchPerDatabaseLimit = Math.Max(50, Math.Min(100000, value)); }
 
     /// <summary>The Didyma toolbar was shown on the first start; from then on it stays as the user leaves it.</summary>
     public bool ToolbarShown { get; set; }
