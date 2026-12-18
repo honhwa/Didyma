@@ -14,7 +14,10 @@ public class ReadOnlySqlTests
     [InlineData("SELECT * FROM AeroOpsArchive.ops.FlightLeg FL WITH (NOLOCK)")]
     [InlineData("SELECT * FROM [delete]")]
     [InlineData("SELECT 1\nGO\nSELECT 2")]
-    [InlineData("SELECT 1\nGO 5\nSELECT 2")]
+    [InlineData("SELECT 1\r\n  go 1  \r\nSELECT 2")]
+    [InlineData("SELECT ':x' AS A")]
+    [InlineData("SELECT 1 -- :r")]
+    [InlineData("SELECT Origin FROM ops.FlightLeg ORDER BY Origin OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY")]
     public void Read_only(string sql) => Assert.True(ReadOnlySql.IsReadOnly(sql));
 
     [Theory]
@@ -34,5 +37,19 @@ public class ReadOnlySqlTests
     [InlineData("SELECT 'x\nGO\nSELECT 1--' ; DELETE FROM ops.FlightLeg")]
     [InlineData("/* x\nGO\ny */ SELECT 1 ; DELETE FROM ops.FlightLeg")]
     [InlineData("SELECT 'unclosed")]
+    [InlineData("SELECT 1\n:!! dir C:\\")]
+    [InlineData("SELECT 1\n!! dir")]
+    [InlineData("SELECT 1\n:r C:\\temp\\x.sql")]
+    [InlineData("SELECT 1\n:connect other")]
+    [InlineData("SELECT 1\n:setvar t \"x\"")]
+    [InlineData("SELECT $(x)")]
+    [InlineData("SELECT 'a\n  :r x.sql\nb' AS A")]
+    [InlineData("SELECT 'x\nGO\nDELETE FROM ops.FlightLeg\nGO\nSELECT ''y'")]
+    [InlineData("SELECT 1 /*\nGO\nDELETE FROM ops.FlightLeg\nGO\n*/")]
+    [InlineData("SELECT 1 /* /* */\nGO\nDELETE FROM ops.FlightLeg\nGO\n*/ */")]
+    [InlineData("SELECT 1\nGO 1000000")]
+    [InlineData("SELECT 1\nGO 5\nSELECT 2")]
+    [InlineData("SELECT NEXT VALUE FOR ops.LegNumber")]
+    [InlineData("SELECT FlightLegId, NEXT VALUE FOR ops.LegNumber AS N FROM ops.FlightLeg")]
     public void Not_read_only(string sql) => Assert.False(ReadOnlySql.IsReadOnly(sql));
 }

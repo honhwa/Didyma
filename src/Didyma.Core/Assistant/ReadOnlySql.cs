@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Didyma.Core.Parsing;
 
 namespace Didyma.Core.Assistant;
@@ -16,16 +18,37 @@ public static class ReadOnlySql
         "DECLARE", "WAITFOR", "BULK", "INTO",
     };
 
+    private static readonly char[] LineBreaks = { '\r', '\n' };
+
+    // A line SSMS's batch parser may take for a batch separator, whatever Didyma's tokenizer makes of it.
+    private static readonly Regex GoLine = new(@"^\s*GO(\s+\d+)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>
     /// True when every statement in <paramref name="sql"/> starts with SELECT or WITH and contains
-    /// none of the write, DDL, admin or dynamic-SQL keywords, and calls no sp_/xp_ procedure.
-    /// The whole script is tokenized once, so a GO or ';' inside a string, bracketed name or
-    /// comment is just text and never splits a statement or a batch. An unclosed string, bracketed
-    /// name or block comment makes the rest of the script unsure, hence not read-only.
+    /// none of the write, DDL, admin or dynamic-SQL keywords, calls no sp_/xp_ procedure and draws no
+    /// sequence value. The whole script is tokenized once, so a GO or ';' inside a string, bracketed
+    /// name or comment is just text and never splits a statement. An unclosed string, bracketed
+    /// name or block comment makes the rest of the script unsure, hence not read-only. So does
+    /// anything SSMS itself may act on before the server sees it: a SQLCMD command (a line starting
+    /// with ':' or '!!'), a SQLCMD variable ($(name)), a line that reads as GO but is not a separator
+    /// to the tokenizer (inside a string or comment), and a GO that repeats its batch.
     /// Empty text is not read-only.
     /// </summary>
     public static bool IsReadOnly(string sql)
     {
+        if (sql.IndexOf("$(", StringComparison.Ordinal) >= 0) return false;
+        var goLines = new HashSet<int>(); // where each line that reads as GO starts
+        for (var start = 0; start <= sql.Length;)
+        {
+            var end = sql.IndexOfAny(LineBreaks, start);
+            if (end < 0) end = sql.Length;
+            var line = sql.Substring(start, end - start);
+            var command = line.TrimStart();
+            if (command.StartsWith(":", StringComparison.Ordinal) || command.StartsWith("!!", StringComparison.Ordinal)) return false;
+            if (GoLine.IsMatch(line)) goLines.Add(start);
+            start = end + 1;
+        }
+
         var tokens = SqlTokenizer.Tokenize(sql);
         foreach (var token in tokens)
         {
@@ -47,7 +70,14 @@ public static class ReadOnlySql
                 }
 
                 statement = new List<Token>();
-                if (isGo) i = end;
+                if (isGo)
+                {
+                    // GO n runs its batch n times.
+                    if (end != i && !(long.TryParse(tokens[end].Text, NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count <= 1)) return false;
+                    goLines.Remove(token.Start == 0 ? 0 : sql.LastIndexOfAny(LineBreaks, token.Start - 1) + 1);
+                    i = end;
+                }
+
                 continue;
             }
 
@@ -60,7 +90,7 @@ public static class ReadOnlySql
             if (!IsReadOnlyStatement(statement)) return false;
         }
 
-        return any;
+        return any && goLines.Count == 0;
     }
 
     private static bool IsReadOnlyStatement(List<Token> statement)
@@ -69,6 +99,12 @@ public static class ReadOnlySql
         if (first.Kind != TokenKind.Keyword || !(first.IsKeyword("SELECT") || first.IsKeyword("WITH")))
         {
             return false;
+        }
+
+        for (var i = 0; i + 2 < statement.Count; i++)
+        {
+            // NEXT VALUE FOR advances a sequence: a write, though it sits in a SELECT.
+            if (Is(statement[i], "NEXT") && Is(statement[i + 1], "VALUE") && Is(statement[i + 2], "FOR")) return false;
         }
 
         foreach (var token in statement)
@@ -84,6 +120,8 @@ public static class ReadOnlySql
 
         return true;
     }
+
+    private static bool Is(Token token, string word) => string.Equals(token.Text, word, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>An unclosed string, bracketed name or block comment: what follows it is unsure, so not read-only.
     /// A line comment is excluded: the tokenizer always reports it as unterminated, closed by its line's end, not by a delimiter.</summary>
