@@ -21,6 +21,40 @@ public sealed record RunOutcome(bool Succeeded, int? ErrorNumber, int? Severity,
     // IP address or a decimal number stays one token instead of scattering letters between masked digits.
     private static readonly Regex Word = new(@"[A-Za-z0-9_\-.:/]+");
     private static readonly string[] NumberKeywords = { "Msg", "Level", "State", "Line" };
+    private static readonly Regex ErrorHeader = new(@"^Msg (?<number>\d{1,9}), Level (?<level>\d{1,2}), State \d+");
+
+    /// <summary>
+    /// A run as SSMS reported it: <paramref name="result"/> is its ScriptExecutionResult as text (Success,
+    /// Failure, Cancel, Halted, several joined by commas, or "" when unknown) and <paramref name="messages"/>
+    /// its Messages tab. Each "Msg N, Level L (above 10), …" header starts an error that runs to a blank
+    /// line or the next header; the first gives the number and severity, all of them the message.
+    /// </summary>
+    public static RunOutcome FromSsms(string result, string? messages, IReadOnlyList<ResultShape> resultSets)
+    {
+        var lines = (messages ?? "").Replace("\r\n", "\n").Split('\n');
+        var errors = new List<string>();
+        int? number = null, severity = null;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var header = ErrorHeader.Match(lines[i]);
+            if (!header.Success || int.Parse(header.Groups["level"].Value) <= 10) continue;
+
+            number ??= int.Parse(header.Groups["number"].Value);
+            severity ??= int.Parse(header.Groups["level"].Value);
+            var error = new List<string> { lines[i] };
+            while (i + 1 < lines.Length && lines[i + 1].Trim().Length > 0 && !ErrorHeader.IsMatch(lines[i + 1])) error.Add(lines[++i]);
+            errors.Add(string.Join("\n", error));
+        }
+
+        bool Has(string flag) => result.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0;
+        var all = string.IsNullOrWhiteSpace(messages) ? null : messages!.Trim();
+        var succeeded = errors.Count == 0 && !Has("Failure") && !Has("Halted") && !Has("Cancel");
+        var message = errors.Count > 0 ? string.Join("\n", errors)
+            : succeeded ? null
+            : Has("Cancel") ? "The run was cancelled"
+            : all ?? "The run failed";
+        return new RunOutcome(succeeded, number, severity, message, resultSets, all);
+    }
 
     /// <summary>
     /// Masks a SQL Server message line by line (a line with an odd count of quote characters

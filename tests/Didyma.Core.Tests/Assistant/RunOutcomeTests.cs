@@ -70,4 +70,51 @@ public class RunOutcomeTests
         Assert.Equal("(37 rows affected)\nDone.", (string)o.ToJson(AssistantDataLevel.Results)["message"]!);
         Assert.Null(o.ToJson(AssistantDataLevel.NamesAndChecks)["message"]);
     }
+
+    [Fact]
+    public void From_ssms_takes_the_first_error_and_every_error_text()
+    {
+        const string messages = "(3 rows affected)\r\nMsg 2628, Level 16, State 1, Line 4\r\nString or binary data would be truncated in table 'AeroOps.crm.Booking'.\r\n" +
+                                "The statement has been terminated.\r\nMsg 208, Level 16, State 1, Procedure crm.AddBooking, Line 9 [Batch Start Line 0]\r\n" +
+                                "Invalid object name 'crm.Bookings'.\r\n\r\nCompletion time: 2026-12-18T10:00:00.0000000+03:00\r\n";
+        var shapes = new[] { new ResultShape(3, new[] { "BookingId" }) };
+
+        var o = RunOutcome.FromSsms("Success, Failure", messages, shapes);
+
+        Assert.False(o.Succeeded);
+        Assert.Equal(2628, o.ErrorNumber);
+        Assert.Equal(16, o.Severity);
+        Assert.Equal("Msg 2628, Level 16, State 1, Line 4\nString or binary data would be truncated in table 'AeroOps.crm.Booking'.\nThe statement has been terminated.\n" +
+                     "Msg 208, Level 16, State 1, Procedure crm.AddBooking, Line 9 [Batch Start Line 0]\nInvalid object name 'crm.Bookings'.", o.Message);
+        Assert.Equal(messages.Trim(), o.AllMessages);
+        Assert.Same(shapes, o.ResultSets);
+    }
+
+    [Fact]
+    public void From_ssms_reports_success_without_an_error()
+    {
+        var o = RunOutcome.FromSsms("Success", "(37 rows affected)\r\n\r\nCompletion time: 2026-12-18T10:00:00.0000000+03:00", Array.Empty<ResultShape>());
+
+        Assert.True(o.Succeeded);
+        Assert.Null(o.ErrorNumber);
+        Assert.Null(o.Severity);
+        Assert.Null(o.Message);
+        Assert.StartsWith("(37 rows affected)", o.AllMessages);
+    }
+
+    [Theory]
+    [InlineData("", "Msg 208, Level 16, State 1, Line 1\nInvalid object name 'ops.FlightLegs'.", false, 208, "Msg 208, Level 16, State 1, Line 1\nInvalid object name 'ops.FlightLegs'.")]
+    [InlineData("Success", "Msg 50000, Level 10, State 1, Line 1\nJust a note.", true, null, null)]
+    [InlineData("Cancel", "Query was canceled by user.", false, null, "The run was cancelled")]
+    [InlineData("Failure", "A transport-level error has occurred.", false, null, "A transport-level error has occurred.")]
+    [InlineData("Failure", null, false, null, "The run failed")]
+    [InlineData("", null, true, null, null)]
+    public void From_ssms_reads_the_outcome_from_the_result_and_the_messages(string result, string? messages, bool succeeded, int? number, string? message)
+    {
+        var o = RunOutcome.FromSsms(result, messages, Array.Empty<ResultShape>());
+
+        Assert.Equal(succeeded, o.Succeeded);
+        Assert.Equal(number, o.ErrorNumber);
+        Assert.Equal(message, o.Message);
+    }
 }

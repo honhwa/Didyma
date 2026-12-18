@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using Didyma.Core.Parsing;
 
 namespace Didyma.Core.Completion;
@@ -25,6 +27,45 @@ public static class SqlIdentifier
         }
 
         return IsRegular(name) && !SqlKeywords.IsKeyword(name) ? name : "[" + name.Replace("]", "]]") + "]";
+    }
+
+    /// <summary>
+    /// The parts of a dotted name, split at the dots outside a part that starts with [ or ", with
+    /// those brackets or quotes removed and their doubling undone; anything else, spaces too, is
+    /// taken as written. A skipped part (AeroOps..FlightLeg) is "".
+    /// </summary>
+    public static IReadOnlyList<string> Parts(string name)
+    {
+        var parts = new List<StringBuilder> { new() };
+        for (var i = 0; i < name.Length; i++)
+        {
+            var part = parts[parts.Count - 1];
+            var c = name[i];
+            if (c == '.')
+            {
+                parts.Add(new StringBuilder());
+            }
+            else if (part.Length == 0 && c is '[' or '"')
+            {
+                var close = c == '[' ? ']' : '"';
+                while (++i < name.Length)
+                {
+                    if (name[i] == close)
+                    {
+                        if (i + 1 < name.Length && name[i + 1] == close) i++; // doubled: one of it, literally
+                        else break;
+                    }
+
+                    part.Append(name[i]);
+                }
+            }
+            else
+            {
+                part.Append(c);
+            }
+        }
+
+        return parts.Select(p => p.ToString()).ToList();
     }
 
     private static bool IsRegular(string name) =>

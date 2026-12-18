@@ -162,4 +162,23 @@ public class StatementSplitterTests
         Assert.Null(StatementSplitter.Next(sql, sql.Length));
         Assert.Null(StatementSplitter.Previous(sql, 0));
     }
+
+    [Fact]
+    public void Find_spans_the_statements_in_the_text_whatever_its_line_endings()
+    {
+        const string text = "SELECT 1;\r\nSELECT * FROM ops.FlightLeg;\r\nSELECT * FROM fleet.Aircraft\r\nGO\r\nSELECT 2";
+        var span = StatementSplitter.Find(text, "-- legs and aircraft\nSELECT * FROM ops.FlightLeg;\nSELECT * FROM fleet.Aircraft\n");
+
+        Assert.NotNull(span);
+        Assert.Equal("SELECT * FROM ops.FlightLeg;\r\nSELECT * FROM fleet.Aircraft", text.Substring(span!.Value.Start, span.Value.End - span.Value.Start));
+    }
+
+    [Theory]
+    [InlineData("SELECT FlightLegId FROM ops.FlightLeg")]
+    [InlineData("SELECT * FROM ops.FlightLeg WHERE Origin = 'IST'")]
+    [InlineData("-- SELECT * FROM ops.FlightLeg")]
+    [InlineData("SELECT 'SELECT * FROM ops.FlightLeg' AS Note")]
+    [InlineData("")]
+    public void Find_is_null_when_the_text_does_not_hold_the_whole_statement(string text) =>
+        Assert.Null(StatementSplitter.Find(text, "SELECT * FROM ops.FlightLeg"));
 }

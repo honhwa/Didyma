@@ -182,7 +182,7 @@ public sealed class AssistantToolbox
     {
         PendingRun? pending;
         lock (_gate) pending = _pending;
-        var holds = pending is not null && Holds(editor.Text, pending.Sql); // splitting a long script stays outside the lock
+        var holds = pending is not null && StatementSplitter.Find(editor.Text, pending.Sql) is not null; // splitting a long script stays outside the lock
 
         string? refusal;
         lock (_gate)
@@ -414,22 +414,4 @@ public sealed class AssistantToolbox
     private static string NoObject(string name) => $"No table or view named {name}; call find_objects first";
 
     private static string? Cap(string? text) => text is null || text.Length <= MaxEditorText ? text : text.Substring(0, MaxEditorText);
-
-    /// <summary>
-    /// Whether <paramref name="text"/> still holds <paramref name="sql"/> as whole statements: from the
-    /// start of one statement to the end of the same or a later one, so not commented out, inside a
-    /// string or extended. Line endings, and blanks and comments around the SQL, do not count.
-    /// </summary>
-    private static bool Holds(string text, string sql)
-    {
-        text = text.Replace("\r\n", "\n");
-        sql = sql.Replace("\r\n", "\n");
-        var own = StatementSplitter.Split(sql);
-        if (own.Count == 0) return false;
-
-        var core = sql.Substring(own[0].Start, own[own.Count - 1].End - own[0].Start);
-        var statements = StatementSplitter.Flatten(StatementSplitter.Split(text)).ToList();
-        var ends = new HashSet<int>(statements.Select(s => s.End));
-        return statements.Any(s => ends.Contains(s.Start + core.Length) && string.CompareOrdinal(text, s.Start, core, 0, core.Length) == 0);
-    }
 }

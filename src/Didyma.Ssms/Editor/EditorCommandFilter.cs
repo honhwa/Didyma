@@ -122,11 +122,11 @@ internal sealed class EditorCommandFilter : IOleCommandTarget
                 MoveTo(StatementSplitter.Next(_view.TextSnapshot.GetText(), Caret));
                 break;
             case PackageIds.ExecuteStatementCommandId:
-                if (StatementAtCaret() is { } current) Execute(new Span(current.Start, current.End - current.Start));
+                if (StatementAtCaret() is { } current) Execute(_view, new Span(current.Start, current.End - current.Start));
                 break;
             case PackageIds.ExecuteToCaretCommandId:
                 // From the top down to the end of the statement at the caret, or to the caret between statements.
-                Execute(Span.FromBounds(0, StatementSplitter.At(_view.TextSnapshot.GetText(), Caret)?.End ?? Caret));
+                Execute(_view, Span.FromBounds(0, StatementSplitter.At(_view.TextSnapshot.GetText(), Caret)?.End ?? Caret));
                 break;
             case PackageIds.RenameCommandId:
                 if (!Rename()) Status("Put the caret on a table alias or an @variable to rename it.");
@@ -160,28 +160,28 @@ internal sealed class EditorCommandFilter : IOleCommandTarget
         return statement;
     }
 
-    private void Select(SqlStatement statement) => Select(new Span(statement.Start, statement.End - statement.Start));
+    private void Select(SqlStatement statement) => Select(_view, new Span(statement.Start, statement.End - statement.Start));
 
-    private void Select(Span text)
+    private static void Select(IWpfTextView view, Span text)
     {
-        var span = new SnapshotSpan(_view.TextSnapshot, text);
-        _view.Selection.Select(span, isReversed: false);
-        _view.Caret.MoveTo(span.End);
-        _view.ViewScroller.EnsureSpanVisible(span);
+        var span = new SnapshotSpan(view.TextSnapshot, text);
+        view.Selection.Select(span, isReversed: false);
+        view.Caret.MoveTo(span.End);
+        view.ViewScroller.EnsureSpanVisible(span);
     }
 
     /// <summary>Selects the text, runs it as SSMS runs a selection, then puts the caret and selection back.</summary>
-    private void Execute(Span text)
+    internal static void Execute(IWpfTextView view, Span text)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         if (text.IsEmpty) return;
         if (Package.GetGlobalService(typeof(EnvDTE.DTE)) is not EnvDTE.DTE dte) return;
 
-        var anchor = _view.Selection.AnchorPoint;
-        var active = _view.Selection.ActivePoint;
-        var empty = _view.Selection.IsEmpty;
-        var caret = _view.Caret.Position.VirtualBufferPosition;
-        Select(text);
+        var anchor = view.Selection.AnchorPoint;
+        var active = view.Selection.ActivePoint;
+        var empty = view.Selection.IsEmpty;
+        var caret = view.Caret.Position.VirtualBufferPosition;
+        Select(view, text);
         try
         {
             dte.ExecuteCommand("Query.Execute");
@@ -192,10 +192,10 @@ internal sealed class EditorCommandFilter : IOleCommandTarget
             // returns, it still sees the statement, never the whole script.
             _ = ThreadHelper.JoinableTaskFactory.StartOnIdle(() =>
             {
-                if (_view.IsClosed || anchor.Position.Snapshot != _view.TextSnapshot) return;
-                if (empty) _view.Selection.Clear();
-                else _view.Selection.Select(anchor, active);
-                _view.Caret.MoveTo(empty ? caret : active);
+                if (view.IsClosed || anchor.Position.Snapshot != view.TextSnapshot) return;
+                if (empty) view.Selection.Clear();
+                else view.Selection.Select(anchor, active);
+                view.Caret.MoveTo(empty ? caret : active);
             });
         }
     }
