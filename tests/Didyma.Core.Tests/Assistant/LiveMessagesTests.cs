@@ -192,6 +192,55 @@ public class LiveMessagesTests
         Assert.IsType<ServerError>(Assert.Single(events));
     }
 
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("\"x\"")]
+    [InlineData("null")]
+    public void Parse_of_a_non_object_top_level_token_yields_a_single_ServerError(string json)
+    {
+        var events = LiveMessages.Parse(json);
+
+        Assert.IsType<ServerError>(Assert.Single(events));
+    }
+
+    [Fact]
+    public void Parse_of_an_invalid_base64_part_between_valid_ones_yields_AudioOut_ServerError_AudioOut()
+    {
+        var json = """
+            {
+              "serverContent": {
+                "modelTurn": {
+                  "parts": [
+                    { "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": "AAEC" } },
+                    { "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": "not-base64!" } },
+                    { "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": "AAEC" } }
+                  ]
+                }
+              }
+            }
+            """;
+
+        var events = LiveMessages.Parse(json);
+
+        Assert.Equal(new[] { typeof(AudioOut), typeof(ServerError), typeof(AudioOut) }, events.Select(e => e.GetType()));
+    }
+
+    [Fact]
+    public void Parse_of_functionCalls_that_is_not_an_array_yields_a_ServerError_without_throwing()
+    {
+        var events = LiveMessages.Parse("""{"toolCall":{"functionCalls":5}}""");
+
+        Assert.IsType<ServerError>(Assert.Single(events));
+    }
+
+    [Fact]
+    public void Parse_of_a_tool_call_cancellation_with_non_string_ids_yields_a_ServerError_without_throwing()
+    {
+        var events = LiveMessages.Parse("""{"toolCallCancellation":{"ids":[{"nested":true}]}}""");
+
+        Assert.IsType<ServerError>(Assert.Single(events));
+    }
+
     [Fact]
     public void Parse_of_a_top_level_error_yields_a_single_ServerError()
     {

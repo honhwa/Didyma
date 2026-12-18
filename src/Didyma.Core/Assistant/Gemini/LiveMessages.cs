@@ -90,6 +90,8 @@ public static class LiveMessages
     /// Parses one server message into the events it carries, in order: SetupComplete, Resumption, GoAway,
     /// ToolCalls, ToolCallsCancelled, InputText, AudioOut (one per inline-data part), OutputText, Interrupted,
     /// TurnComplete. Unknown fields are ignored. Malformed JSON or a top-level error becomes a single ServerError.
+    /// Never throws: a part of the message with an unexpected shape (invalid base64 audio, a malformed tool
+    /// call or cancellation) becomes a ServerError in its place instead of stopping the rest of the parse.
     /// </summary>
     public static IReadOnlyList<LiveEvent> Parse(string json)
     {
@@ -103,49 +105,90 @@ public static class LiveMessages
             return new LiveEvent[] { new ServerError("Malformed message from Gemini") };
         }
 
-        if (message["error"] is JObject error) return new LiveEvent[] { new ServerError((string?)error["message"] ?? "Gemini reported an error") };
+        if (message["error"] is JObject error) return new LiveEvent[] { new ServerError(AsString(Field(error, "message")) ?? "Gemini reported an error") };
 
         var events = new List<LiveEvent>();
         if (message["setupComplete"] is not null) events.Add(new SetupComplete());
 
         if (message["sessionResumptionUpdate"] is JObject resumption)
         {
-            events.Add(new Resumption((string?)resumption["newHandle"], (bool?)resumption["resumable"] ?? false));
+            events.Add(new Resumption(AsString(Field(resumption, "newHandle")), AsBool(Field(resumption, "resumable"))));
         }
 
-        if (message["goAway"] is JObject goAway) events.Add(new GoAway(ParseTimeLeft((string?)goAway["timeLeft"])));
+        if (message["goAway"] is JObject goAway) events.Add(new GoAway(ParseTimeLeft(AsString(Field(goAway, "timeLeft")))));
 
-        if (message["toolCall"]?["functionCalls"] is JArray functionCalls)
+        if (message["toolCall"] is JObject toolCall)
         {
-            events.Add(new ToolCalls(functionCalls.OfType<JObject>()
-                .Select(c => new ToolCall((string?)c["id"] ?? "", (string?)c["name"] ?? "", c["args"] as JObject ?? new JObject()))
-                .ToList()));
+            if (Field(toolCall, "functionCalls") is JArray functionCalls && functionCalls.All(c => c.Type == JTokenType.Object))
+            {
+                events.Add(new ToolCalls(functionCalls.Cast<JObject>()
+                    .Select(c => new ToolCall(AsString(c["id"]) ?? "", AsString(c["name"]) ?? "", c["args"] as JObject ?? new JObject()))
+                    .ToList()));
+            }
+            else
+            {
+                events.Add(new ServerError("Invalid tool call"));
+            }
         }
 
-        if (message["toolCallCancellation"]?["ids"] is JArray ids)
+        if (message["toolCallCancellation"] is JObject cancellation)
         {
-            events.Add(new ToolCallsCancelled(ids.Select(i => (string?)i ?? "").ToList()));
+            if (Field(cancellation, "ids") is JArray ids && ids.All(i => i.Type == JTokenType.String))
+            {
+                events.Add(new ToolCallsCancelled(ids.Select(i => (string)i!).ToList()));
+            }
+            else
+            {
+                events.Add(new ServerError("Invalid tool call cancellation"));
+            }
         }
 
         if (message["serverContent"] is JObject serverContent)
         {
-            if ((string?)serverContent["inputTranscription"]?["text"] is { } inputText) events.Add(new InputText(inputText));
+            if (AsString(Field(serverContent, "inputTranscription", "text")) is { } inputText) events.Add(new InputText(inputText));
 
-            if (serverContent["modelTurn"]?["parts"] is JArray parts)
+            if (Field(serverContent, "modelTurn", "parts") is JArray parts)
             {
-                foreach (var data in parts.OfType<JObject>().Select(p => (string?)p["inlineData"]?["data"]).Where(d => d is not null))
+                foreach (var part in parts.OfType<JObject>())
                 {
-                    events.Add(new AudioOut(Convert.FromBase64String(data!)));
+                    var data = AsString(Field(part, "inlineData", "data"));
+                    if (data is null) continue;
+                    try
+                    {
+                        events.Add(new AudioOut(Convert.FromBase64String(data)));
+                    }
+                    catch (FormatException)
+                    {
+                        events.Add(new ServerError("Invalid audio data"));
+                    }
                 }
             }
 
-            if ((string?)serverContent["outputTranscription"]?["text"] is { } outputText) events.Add(new OutputText(outputText));
-            if ((bool?)serverContent["interrupted"] == true) events.Add(new Interrupted());
-            if ((bool?)serverContent["turnComplete"] == true) events.Add(new TurnComplete());
+            if (AsString(Field(serverContent, "outputTranscription", "text")) is { } outputText) events.Add(new OutputText(outputText));
+            if (AsBool(Field(serverContent, "interrupted"))) events.Add(new Interrupted());
+            if (AsBool(Field(serverContent, "turnComplete"))) events.Add(new TurnComplete());
         }
 
         return events;
     }
+
+    /// <summary>Walks a chain of object fields; null, as soon as a step is missing or not an object (so the final field can still be any type).</summary>
+    private static JToken? Field(JToken? token, params string[] path)
+    {
+        foreach (var name in path)
+        {
+            token = (token as JObject)?[name];
+            if (token is null) return null;
+        }
+
+        return token;
+    }
+
+    /// <summary>The token's string value, or null if it is missing, an object or an array (which cannot be cast to string).</summary>
+    private static string? AsString(JToken? token) => token is JObject or JArray ? null : (string?)token;
+
+    /// <summary>Whether the token is literally the JSON value true; never throws for a differently shaped token.</summary>
+    private static bool AsBool(JToken? token) => token is JValue { Type: JTokenType.Boolean } value && (bool)value.Value!;
 
     private static TimeSpan ParseTimeLeft(string? timeLeft)
     {
