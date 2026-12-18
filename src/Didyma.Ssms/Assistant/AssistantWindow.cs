@@ -24,7 +24,8 @@ using Microsoft.VisualStudio.Shell.Interop;
 namespace Didyma.Ssms.Assistant;
 
 /// <summary>Didyma › Assistant: talk, type or paste a picture, and the assistant writes (and, when asked, runs) SQL in the query window.</summary>
-[Guid("80cc9b69-9c6e-4827-b7a0-e775068f92e9")]
+// A new id (it was 80cc9b69-…) so SSMS, which remembers each window's last place, docks it at its new default once.
+[Guid("403a6304-7357-45eb-8275-50a3f71f929a")]
 public sealed class AssistantWindow : ToolWindowPane
 {
     private readonly AssistantControl _control = new();

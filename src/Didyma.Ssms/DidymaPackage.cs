@@ -26,8 +26,8 @@ namespace Didyma.Ssms;
 // Opens as a document tab of its own: a grid of runs wants the room.
 [ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.MDI)]
 [ProvideToolWindow(typeof(Navigation.OutlineWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
-// Docked beside the editor like the Document Outline.
-[ProvideToolWindow(typeof(Assistant.AssistantWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
+// A tall chat panel right of the query windows, the whole height of the editor area.
+[ProvideToolWindow(typeof(Assistant.AssistantWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = Microsoft.VisualStudio.VSConstants.WellKnownWindowReferences.DocumentWell, DockedWidth = 420)]
 // A tab beside the Output window, under the query windows it describes.
 [ProvideToolWindow(typeof(Insights.InsightsWindow), Style = VsDockStyle.Tabbed, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
 // Tools > Options > Didyma > General; the page keeps its settings in its own file (see UserSettings).
