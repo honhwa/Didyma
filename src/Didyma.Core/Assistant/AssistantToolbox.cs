@@ -56,6 +56,19 @@ public sealed class AssistantToolbox
         lock (_gate) _userTurns++;
     }
 
+    /// <summary>The user declined the pending run ("Not now"): it is dropped, and <see cref="ActionTaken"/> says so.</summary>
+    public void CancelPending()
+    {
+        PendingRun? pending;
+        lock (_gate)
+        {
+            pending = _pending;
+            _pending = null;
+        }
+
+        if (pending is not null) Raise("refused", pending.Sql, "Not run: the user declined.");
+    }
+
     /// <summary>Runs tool <paramref name="name"/>; failures come back as <c>{"error": "..."}</c>.</summary>
     public async Task<JObject> InvokeAsync(string name, JObject args, CancellationToken ct)
     {

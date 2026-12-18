@@ -63,6 +63,23 @@ public class AssistantToolboxTests
     }
 
     [Fact]
+    public async Task Cancel_pending_clears_the_run()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        var actions = new List<AssistantAction>();
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+        box.ActionTaken += actions.Add;
+
+        box.CancelPending();
+        box.UserTurn();
+        var result = await box.InvokeAsync("run_pending", new JObject(), default);
+
+        Assert.Contains("nothing to run", (string)result["error"]!);
+        Assert.Empty(host.Runs);
+        Assert.Equal(new AssistantAction("refused", "SELECT * FROM ops.FlightLeg", "Not run: the user declined."), actions[0]);
+    }
+
+    [Fact]
     public async Task Pending_run_refuses_after_the_statement_changed()
     {
         var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
