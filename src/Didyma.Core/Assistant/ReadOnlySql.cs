@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
-using System.Text.RegularExpressions;
 using Didyma.Core.Parsing;
 
 namespace Didyma.Core.Assistant;
@@ -18,24 +16,48 @@ public static class ReadOnlySql
         "DECLARE", "WAITFOR", "BULK", "INTO",
     };
 
-    private static readonly Regex GoLine = new(@"^\s*GO(\s+\d+)?\s*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
     /// <summary>
     /// True when every statement in <paramref name="sql"/> starts with SELECT or WITH and contains
     /// none of the write, DDL, admin or dynamic-SQL keywords, and calls no sp_/xp_ procedure.
-    /// Text inside a comment or string literal is never checked. Empty text is not read-only.
+    /// The whole script is tokenized once, so a GO or ';' inside a string, bracketed name or
+    /// comment is just text and never splits a statement or a batch. An unclosed string, bracketed
+    /// name or block comment makes the rest of the script unsure, hence not read-only.
+    /// Empty text is not read-only.
     /// </summary>
     public static bool IsReadOnly(string sql)
     {
-        var any = false;
-        foreach (var batch in SplitBatches(sql))
+        var tokens = SqlTokenizer.Tokenize(sql);
+        foreach (var token in tokens)
         {
-            foreach (var statement in SplitStatements(batch))
+            if (IsUnsafelyUnterminated(token)) return false;
+        }
+
+        var any = false;
+        var statement = new List<Token>();
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            var isGo = TryGoSeparator(tokens, i, out var end);
+            if (token.Kind == TokenKind.Semicolon || isGo)
             {
-                if (statement.Count == 0) continue;
-                any = true;
-                if (!IsReadOnlyStatement(statement)) return false;
+                if (statement.Count > 0)
+                {
+                    any = true;
+                    if (!IsReadOnlyStatement(statement)) return false;
+                }
+
+                statement = new List<Token>();
+                if (isGo) i = end;
+                continue;
             }
+
+            if (!token.IsTrivia) statement.Add(token);
+        }
+
+        if (statement.Count > 0)
+        {
+            any = true;
+            if (!IsReadOnlyStatement(statement)) return false;
         }
 
         return any;
@@ -63,44 +85,67 @@ public static class ReadOnlySql
         return true;
     }
 
-    /// <summary>The statements of a batch, split on ';'; each list holds only the non-trivia tokens.</summary>
-    private static IEnumerable<List<Token>> SplitStatements(string batch)
+    /// <summary>An unclosed string, bracketed name or block comment: what follows it is unsure, so not read-only.
+    /// A line comment is excluded: the tokenizer always reports it as unterminated, closed by its line's end, not by a delimiter.</summary>
+    private static bool IsUnsafelyUnterminated(Token token)
     {
-        var statement = new List<Token>();
-        foreach (var token in SqlTokenizer.Tokenize(batch))
-        {
-            if (token.Kind == TokenKind.Semicolon)
-            {
-                yield return statement;
-                statement = new List<Token>();
-            }
-            else if (!token.IsTrivia)
-            {
-                statement.Add(token);
-            }
-        }
-
-        yield return statement;
+        if (token.IsTerminated) return false;
+        return token.Kind is TokenKind.String or TokenKind.QuotedIdentifier ||
+               (token.Kind == TokenKind.Comment && token.Text.StartsWith("/*", StringComparison.Ordinal));
     }
 
-    /// <summary>The batches of a script, split on a line that is GO alone, optionally followed by a count.</summary>
-    private static IEnumerable<string> SplitBatches(string sql)
+    /// <summary>
+    /// True when <c>tokens[i]</c> is a GO keyword token alone on its line, optionally followed by a
+    /// count. <paramref name="end"/> is the index of that count token, else <paramref name="i"/>.
+    /// </summary>
+    private static bool TryGoSeparator(IReadOnlyList<Token> tokens, int i, out int end)
     {
-        var current = new StringBuilder();
-        foreach (var rawLine in sql.Split('\n'))
+        end = i;
+        if (!tokens[i].IsKeyword("GO")) return false;
+        if (!IsLineStart(tokens, i)) return false;
+
+        var j = i + 1;
+        if (j < tokens.Count && tokens[j].Kind == TokenKind.Whitespace && !HasNewline(tokens[j].Text)) j++;
+        if (j < tokens.Count && tokens[j].Kind == TokenKind.Number)
         {
-            var line = rawLine.TrimEnd('\r');
-            if (GoLine.IsMatch(line))
-            {
-                yield return current.ToString();
-                current.Clear();
-            }
-            else
-            {
-                current.Append(line).Append('\n');
-            }
+            end = j;
+            j++;
         }
 
-        yield return current.ToString();
+        for (; j < tokens.Count; j++)
+        {
+            var t = tokens[j];
+            if (t.Kind == TokenKind.Whitespace)
+            {
+                if (HasNewline(t.Text)) return true;
+                continue;
+            }
+
+            if (t.Kind == TokenKind.Comment) continue;
+            return false;
+        }
+
+        return true;
     }
+
+    /// <summary>True when only whitespace and comments lie between <c>tokens[i]</c> and the start of its line (or of the script).</summary>
+    private static bool IsLineStart(IReadOnlyList<Token> tokens, int i)
+    {
+        for (var j = i - 1; j >= 0; j--)
+        {
+            var t = tokens[j];
+            if (t.Kind == TokenKind.Whitespace)
+            {
+                if (HasNewline(t.Text)) return true;
+                continue;
+            }
+
+            if (t.Kind == TokenKind.Comment) continue;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HasNewline(string text) => text.IndexOf('\n') >= 0 || text.IndexOf('\r') >= 0;
 }

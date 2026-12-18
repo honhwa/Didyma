@@ -31,5 +31,8 @@ public class ReadOnlySqlTests
     [InlineData("WAITFOR DELAY '00:01'")]
     [InlineData("SELECT 1\nGO\nDELETE FROM ops.FlightLeg")]
     [InlineData("SELECT dbo.sp_helper()")]
+    [InlineData("SELECT 'x\nGO\nSELECT 1--' ; DELETE FROM ops.FlightLeg")]
+    [InlineData("/* x\nGO\ny */ SELECT 1 ; DELETE FROM ops.FlightLeg")]
+    [InlineData("SELECT 'unclosed")]
     public void Not_read_only(string sql) => Assert.False(ReadOnlySql.IsReadOnly(sql));
 }
