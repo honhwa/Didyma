@@ -41,6 +41,7 @@ internal sealed class AssistantVoice : IDisposable
     private Talk? _talk;
     private WaveOut? _speaker;
     private bool _speakerBroken;
+    private int _epoch; // bumped by CloseLive under _speakerGate: a late chunk of a closed session never reopens the speaker
     private volatile bool _dropAudio; // the rest of an answer the user cut off
     private volatile bool _turnDone = true; // no spoken answer is streaming in; both set on the receive thread
     private bool _speaking;
@@ -248,6 +249,8 @@ internal sealed class AssistantVoice : IDisposable
         if (resume is null) FreshSession?.Invoke();
         var (config, invokeTool) = _prepare();
         var (generation, ct) = (_generation, _stop.Token);
+        int epoch;
+        lock (_speakerGate) epoch = _epoch;
         return _opening = Task.Run(async () =>
         {
             LiveSession? live = null;
@@ -258,7 +261,7 @@ internal sealed class AssistantVoice : IDisposable
                 if (AssistantKey.Load() is { } key)
                 {
                     var session = live = new LiveSession(ConnectAsync, key, config, invokeTool);
-                    session.Received += e => OnLiveEvent(generation, e);
+                    session.Received += e => OnLiveEvent(generation, epoch, e);
                     await session.StartAsync(resume, ct).ConfigureAwait(false);
                 }
                 else
@@ -274,12 +277,12 @@ internal sealed class AssistantVoice : IDisposable
             }
 
             var opened = live;
-            _ui.Post(() => Opened(opened, generation, error, noKey));
+            _ui.Post(() => Opened(opened, generation, error, noKey, resume is not null));
             return opened;
         });
     }
 
-    private void Opened(LiveSession? live, int generation, string? error, bool noKey)
+    private void Opened(LiveSession? live, int generation, string? error, bool noKey, bool resumed)
     {
         if (generation != _generation)
         {
@@ -296,6 +299,9 @@ internal sealed class AssistantVoice : IDisposable
             {
                 Log.Error("The voice session could not start: " + error);
                 Failed?.Invoke(error, true);
+
+                // Refused, not unreachable: the handle may be what Gemini refused, so the next talk starts afresh (and replays the log).
+                if (resumed && !error.StartsWith("Could not reach Gemini", StringComparison.Ordinal)) _handle = null;
             }
 
             StopTalk();
@@ -327,13 +333,13 @@ internal sealed class AssistantVoice : IDisposable
         : "The voice session could not start: " + ex.Message;
 
     /// <summary>On the session's receive thread: audio goes straight to the speaker, the rest to the UI thread.</summary>
-    private void OnLiveEvent(int generation, LiveEvent e)
+    private void OnLiveEvent(int generation, int epoch, LiveEvent e)
     {
         switch (e)
         {
             case AudioOut audio:
                 _turnDone = false;
-                if (!_dropAudio) Play(audio.Pcm24k);
+                if (!_dropAudio) Play(audio.Pcm24k, epoch);
                 break;
             case Interrupted or TurnComplete:
                 _turnDone = true;
@@ -389,37 +395,55 @@ internal sealed class AssistantVoice : IDisposable
         }
     }
 
-    /// <summary>Off the UI thread: queues a chunk of the spoken answer, opening the speaker on the first one.</summary>
-    private void Play(byte[] pcm)
+    /// <summary>
+    /// Off the UI thread: queues a chunk of the spoken answer of the session opened in <paramref name="epoch"/>,
+    /// opening the speaker on the first one. The device opens outside the lock the UI thread also takes.
+    /// </summary>
+    private void Play(byte[] pcm, int epoch)
     {
         if (!UserSettings.Current.AssistantSpeak) return;
-        string? failure = null;
+        WaveOut? speaker;
         lock (_speakerGate)
         {
-            if (_speakerBroken) return;
+            if (_speakerBroken || epoch != _epoch) return;
+            speaker = _speaker;
+        }
+
+        string? failure = null;
+        if (speaker is null)
+        {
+            WaveOut? opened = null;
             try
             {
-                if (_speaker is null)
+                opened = new WaveOut();
+                opened.Failed += message =>
                 {
-                    _speaker = new WaveOut();
-                    _speaker.Failed += message =>
-                    {
-                        lock (_speakerGate) _speakerBroken = true;
-                        _ui.Post(() => Failed?.Invoke("The speaker stopped: " + message, false));
-                    };
-                }
-
-                _speaker.Enqueue(pcm);
-            }
-            catch (ObjectDisposedException)
-            {
-                // Closed meanwhile with the session.
+                    lock (_speakerGate) _speakerBroken = true;
+                    _ui.Post(() => Failed?.Invoke("The speaker stopped: " + message, false));
+                };
             }
             catch (Exception ex)
             {
-                _speakerBroken = true; // "No speaker found": answers still show as text
-                failure = ex.Message;
+                failure = ex.Message; // "No speaker found": answers still show as text
             }
+
+            lock (_speakerGate)
+            {
+                if (failure is not null) _speakerBroken = true;
+                else if (_speaker is null && epoch == _epoch) (_speaker, opened) = (opened, null);
+                speaker = epoch == _epoch ? _speaker : null;
+            }
+
+            opened?.Dispose(); // another thread opened one first, or the session closed meanwhile
+        }
+
+        try
+        {
+            speaker?.Enqueue(pcm);
+        }
+        catch (ObjectDisposedException)
+        {
+            // Closed meanwhile with the session.
         }
 
         if (failure is not null) _ui.Post(() => Failed?.Invoke(failure, false));
@@ -456,6 +480,7 @@ internal sealed class AssistantVoice : IDisposable
             speaker = _speaker;
             _speaker = null;
             _speakerBroken = false;
+            _epoch++;
         }
 
         if (speaker is not null) _ = Task.Run(speaker.Dispose);

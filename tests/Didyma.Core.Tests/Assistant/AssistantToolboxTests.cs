@@ -64,6 +64,21 @@ public class AssistantToolboxTests
     }
 
     [Fact]
+    public async Task A_ran_action_carries_the_outcome_the_model_was_told()
+    {
+        var (box, _) = Toolbox(AssistantRunMode.AskEveryTime);
+        var actions = new List<AssistantAction>();
+        box.ActionTaken += actions.Add;
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+        box.UserTurn();
+
+        var ran = await box.InvokeAsync("run_pending", new JObject(), default);
+
+        Assert.True(JToken.DeepEquals(ran["outcome"], actions.Single(a => a.Kind == "ran").Outcome));
+        Assert.All(actions.Where(a => a.Kind != "ran"), a => Assert.Null(a.Outcome));
+    }
+
+    [Fact]
     public async Task Cancel_pending_clears_the_run()
     {
         var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);

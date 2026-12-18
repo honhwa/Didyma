@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -18,9 +19,18 @@ internal static class ImageInput
     private const int MaxSide = 1600;
     private static readonly string[] Extensions = { ".png", ".jpg", ".jpeg" };
 
-    /// <summary>Whether <paramref name="data"/> holds a picture or a PNG/JPEG file.</summary>
-    public static bool Has(IDataObject data) =>
-        data.GetDataPresent("PNG") || data.GetDataPresent(DataFormats.Bitmap) || Files(data).Any();
+    /// <summary>Whether <paramref name="data"/> holds a picture or a PNG/JPEG file; false when another program holds the data.</summary>
+    public static bool Has(IDataObject data)
+    {
+        try
+        {
+            return data.GetDataPresent("PNG") || data.GetDataPresent(DataFormats.Bitmap) || Files(data).Any();
+        }
+        catch (COMException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// What <paramref name="data"/> holds, in a form <see cref="Encode"/> can work on from any thread: image files'
@@ -28,15 +38,22 @@ internal static class ImageInput
     /// </summary>
     public static List<object> Take(IDataObject data)
     {
-        var files = Files(data).ToList<object>();
-        if (files.Count > 0) return files;
-        if (data.GetData("PNG") is MemoryStream png) return new List<object> { png.ToArray() };
-        if (data.GetData(DataFormats.Bitmap) is BitmapSource bitmap)
+        try
         {
-            // A copy of the pixels: the clipboard's bitmap wraps a handle that is not safe to read from another thread.
-            var copy = new WriteableBitmap(bitmap);
-            copy.Freeze();
-            return new List<object> { copy };
+            var files = Files(data).ToList<object>();
+            if (files.Count > 0) return files;
+            if (data.GetData("PNG") is MemoryStream png) return new List<object> { png.ToArray() };
+            if (data.GetData(DataFormats.Bitmap) is BitmapSource bitmap)
+            {
+                // A copy of the pixels: the clipboard's bitmap wraps a handle that is not safe to read from another thread.
+                var copy = new WriteableBitmap(bitmap);
+                copy.Freeze();
+                return new List<object> { copy };
+            }
+        }
+        catch (COMException ex)
+        {
+            Log.Info("A picture could not be taken: " + ex.Message); // another program holds the data
         }
 
         return new List<object>();
@@ -67,7 +84,8 @@ internal static class ImageInput
             encoder.Save(stream);
             return (stream.ToArray(), mime);
         }
-        catch (Exception ex) when (ex is IOException or NotSupportedException or FileFormatException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+        catch (Exception ex) when (ex is IOException or NotSupportedException or FileFormatException or UnauthorizedAccessException or ArgumentException or InvalidOperationException
+                                       or COMException or OverflowException)
         {
             Log.Info("A picture could not be read: " + ex.Message);
             return null;

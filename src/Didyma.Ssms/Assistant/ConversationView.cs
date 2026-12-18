@@ -130,9 +130,11 @@ internal sealed class ConversationView : ScrollViewer
     {
         if (!_shown.TryGetValue(entry, out var old)) return;
         var atEnd = AtEnd();
+        var focused = old.IsKeyboardFocusWithin;
         var element = Build(entry);
         _list.Children[_list.Children.IndexOf(old)] = element;
         _shown[entry] = element;
+        if (focused) element.Loaded += (_, _) => element.Focus(); // a card run with Enter keeps the focus
         if (atEnd) ScrollToEnd();
     }
 
@@ -270,7 +272,7 @@ internal sealed class ConversationView : ScrollViewer
         if (action.Sql is { } text) buttons.Children.Add(ActionButton("Copy", () => Copy(text), tip: "Copy the SQL"));
         body.Children.Add(buttons);
 
-        var card = new DockPanel { Margin = new Thickness(0, 10, 0, 2), Focusable = pending };
+        var card = new DockPanel { Margin = new Thickness(0, 10, 0, 2), Focusable = true };
         var rule = new Border { Width = 2, CornerRadius = new CornerRadius(1), Background = Brand.AccentBrush, Margin = new Thickness(0, 2, 10, 2) };
         DockPanel.SetDock(rule, Dock.Left);
         card.Children.Add(rule);
@@ -308,11 +310,11 @@ internal sealed class ConversationView : ScrollViewer
         return line;
     }
 
-    /// <summary>R5: the Settings window; Task 12 opens it on its Assistant section.</summary>
+    /// <summary>The Settings window, on its Assistant section.</summary>
     private static void OpenSettings()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        Options.SettingsWindow.ShowSingle();
+        Options.SettingsWindow.ShowSingle("Assistant");
     }
 
     private static void Copy(string text)

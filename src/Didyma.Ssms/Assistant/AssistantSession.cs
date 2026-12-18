@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -77,6 +78,9 @@ internal sealed class ConversationEntry
     /// </summary>
     internal (ITextBuffer Buffer, ITextUndoHistory History, int Version)? UndoEdit { get; set; }
 
+    /// <summary>Its words are still streaming in, so neither model is given it yet.</summary>
+    internal bool Streaming { get; set; }
+
     internal bool SeenByLive { get; set; }
 
     internal bool SeenByText { get; set; }
@@ -121,8 +125,16 @@ internal sealed class AssistantSession : IDisposable
             foreach (var entry in _entries) entry.SeenByLive = false; // a new session has heard none of the conversation
         };
         _voice.Heard += text => _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
-        _voice.Said += text => _voiceAnswer = Append(_voiceAnswer, text, live: true);
-        _voice.AnswerEnded += () => _voiceAnswer = null;
+        _voice.Said += text =>
+        {
+            if (_voiceUser is not null) _voiceUser.Streaming = false; // the answer began: the user's words are all in
+            _voiceAnswer = Append(_voiceAnswer, text, live: true);
+        };
+        _voice.AnswerEnded += () =>
+        {
+            if (_voiceUser is not null) _voiceUser.Streaming = false;
+            _voiceAnswer = Done(_voiceAnswer);
+        };
         _voice.Failed += Fail;
         _voice.StateChanged += Refresh;
         _voice.LevelChanged += level => LevelChanged?.Invoke(level);
@@ -154,7 +166,8 @@ internal sealed class AssistantSession : IDisposable
         if (!_voice.Listening)
         {
             _toolbox.UserTurn();
-            _voiceUser = _voiceAnswer = null;
+            _voiceUser = Done(_voiceUser);
+            _voiceAnswer = Done(_voiceAnswer);
         }
 
         _voice.Toggle();
@@ -162,6 +175,9 @@ internal sealed class AssistantSession : IDisposable
 
     /// <summary>Stops the spoken answer at once; its words still show.</summary>
     public void StopSpeaking() => _voice.StopSpeaking();
+
+    /// <summary>Shows a short note in the conversation, such as a picture that could not be read.</summary>
+    public void Notice(string message) => Fail(message, settings: false);
 
     /// <summary>Sends a typed message and its pictures to the text model and streams the answer in.</summary>
     public async Task SendTextAsync(string text, IReadOnlyList<(byte[] Data, string Mime)> images)
@@ -171,7 +187,7 @@ internal sealed class AssistantSession : IDisposable
         var (toolbox, generation, ct) = (_toolbox, _generation, _conversation.Token);
         var user = Add(new ConversationEntry(EntryKind.User, text, images) { SeenByText = true });
         _toolbox.UserTurn();
-        _typedAnswer = null;
+        _typedAnswer = Done(_typedAnswer);
         Busy = true;
         _voice.Touch();
         Refresh();
@@ -191,7 +207,7 @@ internal sealed class AssistantSession : IDisposable
         {
             _text = new TextChat(s_http.Value, key, () => UserSettings.Current.AssistantTextModel,
                 () => AssistantPrompt.Build(UserSettings.Current.AssistantOptions, DateTime.Today, voice: false),
-                toolbox.Declarations, (name, args, token) => InvokeToolAsync(toolbox, generation, name, args, token));
+                toolbox.Declarations, toolbox.InvokeAsync);
             _textKey = key;
             foreach (var entry in _entries) entry.SeenByText = entry == user; // a new chat has read none of the conversation
         }
@@ -214,6 +230,10 @@ internal sealed class AssistantSession : IDisposable
         {
             error = ex.Message;
         }
+        catch (Exception ex) when (ex is IOException or HttpRequestException)
+        {
+            error = "Could not reach Gemini (proxy or network): " + ex.Message; // the connection dropped mid-answer
+        }
         catch (Exception ex)
         {
             Log.Error("The assistant could not answer a typed message.", ex);
@@ -224,7 +244,7 @@ internal sealed class AssistantSession : IDisposable
         _ui.Post(() =>
         {
             if (generation != _generation) return;
-            _typedAnswer = null;
+            _typedAnswer = Done(_typedAnswer);
             Busy = false;
             if (error is not null) Fail(error, settings: true);
             Refresh();
@@ -250,7 +270,7 @@ internal sealed class AssistantSession : IDisposable
         var (toolbox, generation, ct) = (_toolbox, _generation, _conversation.Token);
         _ = Task.Run(async () =>
         {
-            var result = await InvokeToolAsync(toolbox, generation, "run_pending", new JObject(), ct).ConfigureAwait(false);
+            var result = await toolbox.InvokeAsync("run_pending", new JObject(), ct).ConfigureAwait(false);
             if ((string?)result["error"] is not { } error) return;
             _ui.Post(() =>
             {
@@ -347,10 +367,10 @@ internal sealed class AssistantSession : IDisposable
     private (LiveConfig, Func<ToolCall, CancellationToken, Task<JObject>>) PrepareVoice()
     {
         var settings = UserSettings.Current;
-        var (toolbox, generation) = (_toolbox, _generation);
+        var toolbox = _toolbox;
         var config = new LiveConfig(settings.AssistantVoiceModel, AssistantPrompt.Build(settings.AssistantOptions, DateTime.Today, voice: true),
             new JArray(new JObject { ["functionDeclarations"] = toolbox.Declarations() }), settings.AssistantVoice);
-        return (config, (call, ct) => InvokeToolAsync(toolbox, generation, call.Name, call.Args, ct));
+        return (config, (call, ct) => toolbox.InvokeAsync(call.Name, call.Args, ct));
     }
 
     private void OnAction(AssistantAction action)
@@ -376,16 +396,17 @@ internal sealed class AssistantSession : IDisposable
             // the model) shows only when it answers the user's own Run.
             var stillPending = action.Kind == "refused" && previous.Kind == "pending";
             card.Action = stillPending ? previous : action;
-            if (!stillPending || card.Running) card.Detail = action.Text;
+            if (!stillPending || card.Running) card.Detail = Detail(action);
             card.Running = false;
             Updated(card);
             return;
         }
 
         if (action.Sql is null) return; // nothing to show: the model tells the user why
-        card = Add(new ConversationEntry(EntryKind.Action) { Action = action, Detail = action.Text });
+        card = Add(new ConversationEntry(EntryKind.Action) { Action = action, Detail = Detail(action) });
         if (action.Kind == "written") TrackUndo(card, action);
-        _typedAnswer = _voiceAnswer = null; // words after the card go below it
+        _typedAnswer = Done(_typedAnswer); // words after the card go below it
+        _voiceAnswer = Done(_voiceAnswer);
     }
 
     /// <summary>
@@ -426,26 +447,11 @@ internal sealed class AssistantSession : IDisposable
         view.Closed += Closed;
     }
 
-    private async Task<JObject> InvokeToolAsync(AssistantToolbox toolbox, int generation, string name, JObject args, CancellationToken ct)
+    /// <summary>What a card says under its SQL: for a run, its rows per result set or its error as the model was told them (masked below data level 3).</summary>
+    private static string? Detail(AssistantAction action)
     {
-        var result = await toolbox.InvokeAsync(name, args, ct).ConfigureAwait(false);
-        if ((string?)result["run"] == "ran")
-        {
-            _ui.Post(() =>
-            {
-                if (generation != _generation || _entries.LastOrDefault(e => e.Action?.Kind == "ran") is not { } card) return;
-                card.Detail = Outcome(result);
-                Updated(card);
-            });
-        }
-
-        return result;
-    }
-
-    /// <summary>A run's rows per result set or its error, as the tool told the model (masked below data level 3).</summary>
-    private static string Outcome(JObject result)
-    {
-        if (result["outcome"] is not JObject outcome) return "Still running after 60 seconds.";
+        if (action.Kind != "ran") return action.Text;
+        if (action.Outcome is not { } outcome) return "Still running after 60 seconds.";
         if ((bool?)outcome["succeeded"] == false)
         {
             var error = outcome["error"];
@@ -461,7 +467,7 @@ internal sealed class AssistantSession : IDisposable
     private List<ContextTurn> UnseenTurns(bool live)
     {
         var turns = new List<ContextTurn>();
-        foreach (var entry in _entries.Where(e => e.Kind is EntryKind.User or EntryKind.Assistant && !(live ? e.SeenByLive : e.SeenByText)))
+        foreach (var entry in _entries.Where(e => e.Kind is EntryKind.User or EntryKind.Assistant && !e.Streaming && !(live ? e.SeenByLive : e.SeenByText)))
         {
             if (live) entry.SeenByLive = true;
             else entry.SeenByText = true;
@@ -476,10 +482,17 @@ internal sealed class AssistantSession : IDisposable
     /// <summary>Adds <paramref name="text"/> to a streaming entry, starting one when there is none.</summary>
     private ConversationEntry Append(ConversationEntry? entry, string text, bool live, EntryKind kind = EntryKind.Assistant)
     {
-        if (entry is null) return Add(new ConversationEntry(kind, text) { SeenByLive = live, SeenByText = !live });
+        if (entry is null) return Add(new ConversationEntry(kind, text) { SeenByLive = live, SeenByText = !live, Streaming = true });
         entry.Text += text;
         Updated(entry);
         return entry;
+    }
+
+    /// <summary>Marks a streaming entry complete; returns null for the field that held it.</summary>
+    private static ConversationEntry? Done(ConversationEntry? entry)
+    {
+        if (entry is not null) entry.Streaming = false;
+        return null;
     }
 
     private ConversationEntry Add(ConversationEntry entry)

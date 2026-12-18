@@ -155,9 +155,11 @@ internal sealed class AssistantControl : UserControl
                 RefreshHeader();
                 CheckKey();
             }
-            else if (Session.Listening)
+            else
             {
-                Session.ToggleTalk(); // a hidden panel never keeps the microphone on
+                // A hidden panel never keeps the microphone on, nor talks on.
+                if (Session.Listening) Session.ToggleTalk();
+                Session.StopSpeaking();
             }
         };
         IsKeyboardFocusWithinChanged += (_, _) =>
@@ -232,7 +234,7 @@ internal sealed class AssistantControl : UserControl
     private UIElement Menu()
     {
         var items = new StackPanel { Margin = new Thickness(4) };
-        foreach (var (text, action) in new (string, Action)[] { ("New conversation", NewConversation), ("Settings", SettingsWindow.ShowSingle) })
+        foreach (var (text, action) in new (string, Action)[] { ("New conversation", NewConversation), ("Settings", () => SettingsWindow.ShowSingle("Assistant")) })
         {
             var item = new Button { Template = Flat, Content = text, Padding = new Thickness(10, 5, 24, 5), HorizontalContentAlignment = HorizontalAlignment.Left, Cursor = Cursors.Hand };
             item.SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
@@ -468,13 +470,16 @@ internal sealed class AssistantControl : UserControl
         _ = Session.SendTextAsync(text, pictures);
     }
 
-    /// <summary>Attaches the clipboard's picture, if it holds one; otherwise lets the text box paste text.</summary>
+    /// <summary>
+    /// Attaches the clipboard's picture, if it holds one and no text; otherwise lets the text box paste the text
+    /// (cells copied from Excel come with a picture of themselves beside their text).
+    /// </summary>
     private bool PastePicture()
     {
         try
         {
             var data = Clipboard.GetDataObject();
-            if (data is null || !ImageInput.Has(data)) return false;
+            if (data is null || data.GetDataPresent(DataFormats.UnicodeText) || data.GetDataPresent(DataFormats.Text) || !ImageInput.Has(data)) return false;
             Attach(data);
             return true;
         }
@@ -490,9 +495,19 @@ internal sealed class AssistantControl : UserControl
         if (sources.Count == 0) return;
         _ = Task.Run(() =>
         {
-            var pictures = sources.Select(ImageInput.Encode).Where(p => p is not null).Select(p => p!.Value).ToList();
+            var pictures = new List<(byte[] Data, string Mime)>();
+            try
+            {
+                pictures.AddRange(sources.Select(ImageInput.Encode).Where(p => p is not null).Select(p => p!.Value));
+            }
+            catch (Exception ex)
+            {
+                Log.Error("A picture could not be read.", ex);
+            }
+
             Dispatcher.Post(() =>
             {
+                if (pictures.Count < sources.Count) Session.Notice("Could not read the picture.");
                 if (pictures.Count == 0) return;
                 // An open voice session gets them now; otherwise they go with the next typed message.
                 if (Session.SendImagesToVoice(pictures)) return;

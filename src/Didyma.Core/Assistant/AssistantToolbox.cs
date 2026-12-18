@@ -17,7 +17,8 @@ namespace Didyma.Core.Assistant;
 /// <param name="Sql">The statement concerned, if any.</param>
 /// <param name="Text">Why it did not run, or that it is still running; null otherwise.</param>
 /// <param name="WindowId">The query window the statement was written to (<see cref="EditorState.WindowId"/>), so the panel acts on that window only.</param>
-public sealed record AssistantAction(string Kind, string? Sql, string? Text, string WindowId);
+/// <param name="Outcome">A run's outcome as the model was told it (at the data level); null for other actions or a run still going.</param>
+public sealed record AssistantAction(string Kind, string? Sql, string? Text, string WindowId, JObject? Outcome = null);
 
 /// <summary>
 /// The tools the Gemini models call, declared for the current data level and run mode, run against
@@ -212,11 +213,11 @@ public sealed class AssistantToolbox
     private async Task<JObject> RunAsync(JObject result, string windowId, string sql, AssistantDataLevel level, CancellationToken ct)
     {
         lock (_gate) _lastRun = (windowId, sql);
-        var outcome = await _host.RunAsync(windowId, sql, ct).ConfigureAwait(false);
-        Raise("ran", sql, outcome is null ? "Still running after 60 seconds" : null, windowId);
+        var outcome = (await _host.RunAsync(windowId, sql, ct).ConfigureAwait(false))?.ToJson(level);
+        Raise("ran", sql, outcome is null ? "Still running after 60 seconds" : null, windowId, outcome?.DeepClone() as JObject);
         result["run"] = "ran";
         if (outcome is null) result["stillRunning"] = true;
-        else result["outcome"] = outcome.ToJson(level);
+        else result["outcome"] = outcome;
         return result;
     }
 
@@ -408,9 +409,9 @@ public sealed class AssistantToolbox
         return parameter;
     }
 
-    private void Raise(string kind, string? sql, string? text, string windowId)
+    private void Raise(string kind, string? sql, string? text, string windowId, JObject? outcome = null)
     {
-        var action = new AssistantAction(kind, sql, text, windowId);
+        var action = new AssistantAction(kind, sql, text, windowId, outcome);
         foreach (var listener in ActionTaken?.GetInvocationList() ?? Array.Empty<Delegate>())
         {
             try
