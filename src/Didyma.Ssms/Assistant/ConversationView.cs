@@ -253,9 +253,7 @@ internal sealed class ConversationView : ScrollViewer
             sql.Opacity = 0.6;
         }
 
-        body.Children.Add(waiting
-            ? new ScrollViewer { Content = sql, MaxHeight = PendingLines * 15, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }
-            : sql);
+        body.Children.Add(waiting ? StatementScroll(sql) : sql);
         if (!string.IsNullOrEmpty(detail)) body.Children.Add(new TextBlock { Text = detail, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -292,6 +290,19 @@ internal sealed class ConversationView : ScrollViewer
         }
 
         return card;
+    }
+
+    /// <summary>A long waiting statement scrolls inside its card; at its top or bottom the wheel scrolls the conversation on.</summary>
+    private ScrollViewer StatementScroll(UIElement sql)
+    {
+        var scroll = new ScrollViewer { Content = sql, MaxHeight = PendingLines * 15, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false };
+        scroll.PreviewMouseWheel += (_, e) =>
+        {
+            if (e.Delta > 0 ? scroll.VerticalOffset > 0 : scroll.VerticalOffset < scroll.ScrollableHeight) return;
+            e.Handled = true;
+            RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = MouseWheelEvent, Source = scroll });
+        };
+        return scroll;
     }
 
     private static FrameworkElement Error(ConversationEntry entry)
