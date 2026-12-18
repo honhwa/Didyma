@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -10,6 +9,7 @@ using System.Windows.Threading;
 using Didyma.Core.Assistant;
 using Didyma.Core.Assistant.Gemini;
 using Didyma.Ssms.Options;
+using Didyma.Ssms.Pocket;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Text;
@@ -48,8 +48,17 @@ internal sealed class ConversationEntry
 
     public EntryKind Kind { get; }
 
-    /// <summary>The words (the assistant's grow as they stream in), or the error.</summary>
+    /// <summary>The user's words (they grow as speech is transcribed), or the error; an assistant turn keeps its words in <see cref="Parts"/>.</summary>
     public string Text { get; set; }
+
+    /// <summary>An assistant turn's words and tool steps, in the order they came; the cards of its steps hang under them.</summary>
+    public List<TurnPart> Parts { get; } = new();
+
+    /// <summary>A card's assistant turn, which shows it; null for an entry shown on its own.</summary>
+    public ConversationEntry? Owner { get; set; }
+
+    /// <summary>An assistant turn's words, its text parts one paragraph each.</summary>
+    public string Words => string.Join("\n\n", Parts.Where(p => p.Tool is null && p.Text.Trim().Length > 0).Select(p => p.Text.Trim()));
 
     public IReadOnlyList<(byte[] Data, string Mime)> Images { get; }
 
@@ -77,12 +86,46 @@ internal sealed class ConversationEntry
     /// </summary>
     internal (ITextBuffer Buffer, ITextUndoHistory History, int Version)? UndoEdit { get; set; }
 
-    /// <summary>Its words are still streaming in, so neither model is given it yet.</summary>
+    /// <summary>Its words are still streaming in, so neither model is given it yet; an assistant turn shows that it is thinking.</summary>
     internal bool Streaming { get; set; }
 
     internal bool SeenByLive { get; set; }
 
     internal bool SeenByText { get; set; }
+}
+
+/// <summary>A piece of an assistant turn: its words (simple Markdown), or a tool step with the cards of what the step wrote or ran.</summary>
+internal sealed class TurnPart
+{
+    /// <summary>Words.</summary>
+    public TurnPart(string text) => Text = text;
+
+    /// <summary>A tool step, running.</summary>
+    public TurnPart(string tool, string label, string? sql)
+    {
+        Tool = tool;
+        Label = label;
+        Sql = sql;
+    }
+
+    public string Text { get; set; } = "";
+
+    /// <summary>The tool's name; null for words.</summary>
+    public string? Tool { get; }
+
+    /// <summary>What the step does, or did, in the user's terms.</summary>
+    public string Label { get; set; } = "";
+
+    /// <summary>write_sql's statement, so the card of that write goes under this step.</summary>
+    public string? Sql { get; }
+
+    /// <summary>Null while the tool runs; then whether it worked.</summary>
+    public bool? Succeeded { get; set; }
+
+    /// <summary>Why the tool failed.</summary>
+    public string? Error { get; set; }
+
+    public List<ConversationEntry> Cards { get; } = new();
 }
 
 /// <summary>
@@ -99,22 +142,32 @@ internal sealed class AssistantSession : IDisposable
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private readonly IAssistantHost _host = new SsmsAssistantHost();
     private readonly List<ConversationEntry> _entries = new();
+    private readonly List<ConversationEntry> _cards = new(); // every card, wherever it shows
     private readonly AssistantVoice _voice;
     private readonly object _levelGate = new();
+    private readonly UtteranceTracker _utterances = new(); // where the user's spoken turns begin
     private CancellationTokenSource _conversation = new(); // cancelled, never disposed, so its tokens stay usable
     private AssistantToolbox _toolbox;
     private int _generation; // bumped by a new conversation: work posted for an older one is dropped
+
+    // The voice turn being transcribed, and the answers under way. A voice answer stays open until the user speaks
+    // again: its words are transcribed behind the voice and may still come after the turn ended.
     private ConversationEntry? _voiceUser, _voiceAnswer, _typedAnswer;
-    private readonly UtteranceTracker _utterances = new(); // where the user's spoken turns begin
     private TextChat? _text;
     private string? _textKey;
     private AssistantDataLevel _highest; // the highest data level the tools were read at since both models last started afresh; under _levelGate
     private int _freshFrom; // the entries before it are replayed as the user's words only: the data level went down after them
 
+    // The server's databases and the current database's tables (SchemaSearch.Overview) for the models' context; read
+    // by the text model's instruction off the UI thread. The place it describes, and what the voice session was told.
+    private volatile string? _overview;
+    private string? _overviewPlace, _liveOverview;
+
     public AssistantSession()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         AssistantKey.Removed += OnKeyRemoved;
+        EditorTracker.FocusChanged += RefreshOverview;
         _toolbox = NewToolbox();
         _voice = new AssistantVoice(PrepareVoice, () => UnseenTurns(live: true));
         _voice.FreshSession += () =>
@@ -128,24 +181,31 @@ internal sealed class AssistantSession : IDisposable
                 _toolbox.UserTurn(); // one utterance, one reply: a run proposed before it may run now
                 _voiceUser = Done(_voiceUser);
                 _voiceAnswer = Done(_voiceAnswer);
+                RefreshOverview();
             }
 
             if (_voiceUser is not null || !string.IsNullOrWhiteSpace(text)) _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
         };
-        _voice.Said += text =>
-        {
-            if (_voiceUser is not null) _voiceUser.Streaming = false; // the answer began: the user's words are all in
-            _voiceAnswer = Append(_voiceAnswer, text, live: true);
-        };
+        _voice.Answering += () => VoiceAnswer();
+        _voice.Said += text => AppendWords(VoiceAnswer(), text, spoken: true);
         _voice.AnswerEnded += () =>
         {
             _utterances.AnswerEnded();
             if (_voiceUser is not null) _voiceUser.Streaming = false;
-            _voiceAnswer = Done(_voiceAnswer);
+            if (_voiceAnswer is { Streaming: true } answer)
+            {
+                answer.Streaming = false; // late words still join it
+                Updated(answer);
+            }
         };
         _voice.Failed += Fail;
-        _voice.StateChanged += Refresh;
+        _voice.StateChanged += () =>
+        {
+            SyncVoiceOverview(); // a session that just opened may have been set up before the newest overview
+            Refresh();
+        };
         _voice.LevelChanged += level => LevelChanged?.Invoke(level);
+        RefreshOverview();
     }
 
     public event Action<ConversationEntry>? EntryAdded;
@@ -179,6 +239,7 @@ internal sealed class AssistantSession : IDisposable
         if (!_voice.Listening)
         {
             StartFreshIfLevelWentDown();
+            RefreshOverview();
             if (pictures is { Count: > 0 }) Add(new ConversationEntry(EntryKind.User, "", pictures));
         }
 
@@ -197,10 +258,12 @@ internal sealed class AssistantSession : IDisposable
         text = text.Trim();
         if (Busy || (text.Length == 0 && images.Count == 0)) return;
         StartFreshIfLevelWentDown();
+        RefreshOverview();
         var (toolbox, generation, ct) = (_toolbox, _generation, _conversation.Token);
         var user = Add(new ConversationEntry(EntryKind.User, text, images) { SeenByText = true });
         _toolbox.UserTurn();
         _typedAnswer = Done(_typedAnswer);
+        var answer = _typedAnswer = NewAnswer(live: false); // thinking until its first words or step
         Busy = true;
         _voice.Touch();
         Refresh();
@@ -211,6 +274,7 @@ internal sealed class AssistantSession : IDisposable
         if (key is null)
         {
             Busy = false;
+            _typedAnswer = Done(_typedAnswer);
             Fail(NoKeyMessage, settings: true);
             Refresh();
             return;
@@ -218,11 +282,10 @@ internal sealed class AssistantSession : IDisposable
 
         if (_text is null || _textKey != key)
         {
-            _text = new TextChat(GeminiHttp.Client, key, () => UserSettings.Current.AssistantTextModel,
-                () => AssistantPrompt.Build(UserSettings.Current.AssistantOptions, DateTime.Today, voice: false),
-                toolbox.Declarations, toolbox.InvokeAsync);
+            _text = new TextChat(GeminiHttp.Client, key, () => UserSettings.Current.AssistantTextModel, () => Instruction(voice: false),
+                toolbox.Declarations, Tracked(toolbox, live: false));
             _textKey = key;
-            foreach (var entry in _entries) entry.SeenByText = entry == user; // a new chat has read none of the conversation
+            foreach (var entry in _entries) entry.SeenByText = entry == user || entry == answer; // a new chat has read none of the conversation
         }
 
         var chat = _text;
@@ -233,7 +296,7 @@ internal sealed class AssistantSession : IDisposable
             await Task.Run(() => chat.SendAsync(text, images, delta => _ui.Post(() =>
             {
                 // A cancelled answer (a new conversation, or the models started afresh) adds nothing more.
-                if (generation == _generation && !ct.IsCancellationRequested) _typedAnswer = Append(_typedAnswer, delta, live: false);
+                if (generation == _generation && !ct.IsCancellationRequested) AppendWords(answer, delta, spoken: false);
             }), ct));
         }
         catch (OperationCanceledException)
@@ -261,6 +324,8 @@ internal sealed class AssistantSession : IDisposable
             _typedAnswer = Done(_typedAnswer);
             Busy = false;
             if (error is not null) Fail(error, settings: true);
+            // In voice mode the session stays open: it hears the typed exchange now, before the user speaks again.
+            if (_voice.IsOpen) _voice.SendContext(UnseenTurns(live: true));
             Refresh();
         });
     }
@@ -338,6 +403,7 @@ internal sealed class AssistantSession : IDisposable
         lock (_levelGate) _highest = 0;
         _toolbox = NewToolbox();
         _entries.Clear();
+        _cards.Clear();
         _freshFrom = 0;
         _voiceUser = _voiceAnswer = _typedAnswer = null;
         Busy = false;
@@ -347,6 +413,7 @@ internal sealed class AssistantSession : IDisposable
     public void Dispose()
     {
         AssistantKey.Removed -= OnKeyRemoved;
+        EditorTracker.FocusChanged -= RefreshOverview;
         _generation++;
         _conversation.Cancel();
         _voice.Dispose();
@@ -421,10 +488,134 @@ internal sealed class AssistantSession : IDisposable
     {
         var settings = UserSettings.Current;
         var toolbox = _toolbox;
-        var config = new LiveConfig(settings.AssistantVoiceModel, AssistantPrompt.Build(settings.AssistantOptions, DateTime.Today, voice: true),
+        var invoke = Tracked(toolbox, live: true);
+        _liveOverview = _overview; // in its instruction
+        var config = new LiveConfig(settings.AssistantVoiceModel, Instruction(voice: true),
             new JArray(new JObject { ["functionDeclarations"] = toolbox.Declarations() }), settings.AssistantVoice);
-        return (config, (call, ct) => toolbox.InvokeAsync(call.Name, call.Args, ct));
+        return (config, (call, ct) => invoke(call.Name, call.Args, ct));
     }
+
+    /// <summary>The system instruction, with what the server holds when that is known. Read on any thread.</summary>
+    private string Instruction(bool voice)
+    {
+        var instruction = AssistantPrompt.Build(UserSettings.Current.AssistantOptions, DateTime.Today, voice);
+        return _overview is { } overview ? instruction + "\n\nContext (names only): " + overview : instruction;
+    }
+
+    /// <summary>
+    /// When the active query window's server or database changed, reads the server's databases and that database's
+    /// tables again (off the UI thread), for both models' context: the text model's instruction reads it on every
+    /// call, and an open voice session is told as a context turn.
+    /// </summary>
+    private void RefreshOverview()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (EditorTracker.LastFocused is not { } view || QueryWindows.FrameOf(view) is not { } frame || QueryWindows.Window(frame) is not { } window ||
+            QueryWindows.Connection(window) is not { } info)
+        {
+            return;
+        }
+
+        var place = info.ServerName + "\n" + QueryWindows.Database(info);
+        if (place == _overviewPlace) return;
+        _overviewPlace = place;
+        _ = Task.Run(async () =>
+        {
+            string? overview = null;
+            var complete = false;
+            try
+            {
+                if (await _host.ReadEditorAsync().ConfigureAwait(false) is { Server: not null } editor)
+                {
+                    var catalogs = await _host.CatalogsAsync(editor.WindowId, CancellationToken.None).ConfigureAwait(false);
+                    overview = catalogs.Count == 0 ? null : SchemaSearch.Overview(catalogs, editor.Database);
+                    complete = catalogs.Count > 1; // with one, the other databases' names may not be read yet
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Info("The assistant could not read the server's databases: " + ex.Message);
+            }
+
+            _ui.Post(() =>
+            {
+                if (_overviewPlace != place) return; // the user moved on meanwhile
+                if (!complete) _overviewPlace = null; // read again on the next turn
+                if (overview is null) return;
+                _overview = overview;
+                SyncVoiceOverview();
+            });
+        });
+    }
+
+    /// <summary>Tells an open voice session what the server holds, when that changed since its setup or last update.</summary>
+    private void SyncVoiceOverview()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (_overview is not { } overview || overview == _liveOverview) return;
+        // A session opened later is set up with the newest overview.
+        if (_voice.SendContext(new[] { new ContextTurn("user", "Context update, not a request (names only): " + overview) })) _liveOverview = overview;
+    }
+
+    /// <summary>
+    /// Tools that show as steps in the answer they belong to (the voice or the typed one): a step with what it does
+    /// appears as the call starts, and says what came of it when it ends.
+    /// </summary>
+    private Func<string, JObject, CancellationToken, Task<JObject>> Tracked(AssistantToolbox toolbox, bool live) => async (name, args, ct) =>
+    {
+        var generation = _generation;
+        var step = new TurnPart(name, ToolSteps.Running(name, args), name == "write_sql" ? (string?)args["sql"] ?? "" : null);
+        _ui.Post(() =>
+        {
+            if (generation != _generation) return;
+            var answer = live ? VoiceAnswer() : _typedAnswer ??= NewAnswer(live: false);
+            answer.Parts.Add(step);
+            Updated(answer);
+        });
+
+        var result = await toolbox.InvokeAsync(name, args, ct).ConfigureAwait(false); // never throws
+        _ui.Post(() =>
+        {
+            if (generation != _generation) return;
+            step.Succeeded = result["error"] is null;
+            step.Error = (string?)result["error"];
+            step.Label = ToolSteps.Done(name, args, result);
+            if (_entries.FirstOrDefault(e => e.Parts.Contains(step)) is { } answer) Updated(answer);
+        });
+        return result;
+    };
+
+    /// <summary>The voice answer under way, started (thinking) when there is none.</summary>
+    private ConversationEntry VoiceAnswer()
+    {
+        if (_voiceUser is not null) _voiceUser.Streaming = false; // the answer began: the user's words are all in
+        return _voiceAnswer ??= NewAnswer(live: true);
+    }
+
+    private ConversationEntry NewAnswer(bool live) => Add(new ConversationEntry(EntryKind.Assistant) { SeenByLive = live, SeenByText = !live, Streaming = true });
+
+    /// <summary>
+    /// Adds streamed words to an answer: to its last words, or after a step in a new paragraph. Spoken words are
+    /// transcribed behind the voice, so a sentence the model began before a step may still be arriving after it: it
+    /// stays in its own paragraph.
+    /// </summary>
+    private void AppendWords(ConversationEntry answer, string text, bool spoken)
+    {
+        if (text.Length == 0) return;
+        var last = answer.Parts.LastOrDefault();
+        var words = last?.Tool is null ? last : null;
+        if (spoken && words is null && answer.Parts.LastOrDefault(p => p.Tool is null) is { } before && !EndsSentence(before.Text))
+        {
+            words = before;
+            if (text.Length > 0 && !char.IsWhiteSpace(text[0]) && !char.IsWhiteSpace(before.Text[before.Text.Length - 1])) text = " " + text;
+        }
+
+        if (words is null) answer.Parts.Add(new TurnPart(text));
+        else words.Text += text;
+        Updated(answer);
+    }
+
+    private static bool EndsSentence(string text) => text.TrimEnd() is { Length: > 0 } trimmed && ".!?…:;".IndexOf(trimmed[trimmed.Length - 1]) >= 0;
 
     private void OnAction(AssistantAction action)
     {
@@ -432,7 +623,7 @@ internal sealed class AssistantSession : IDisposable
         if (action.Kind == "pending")
         {
             // A new pending run replaces the older one in the toolbox.
-            foreach (var older in _entries.Where(e => e.Action?.Kind == "pending"))
+            foreach (var older in _cards.Where(e => e.Action?.Kind == "pending"))
             {
                 older.Action = older.Action! with { Kind = "refused" };
                 older.Detail = "Replaced by a newer statement.";
@@ -440,8 +631,7 @@ internal sealed class AssistantSession : IDisposable
             }
         }
 
-        var card = action.Kind == "written" ? null
-            : _entries.LastOrDefault(e => e.Kind == EntryKind.Action && e.Action!.Sql == action.Sql && e.Action.WindowId == action.WindowId);
+        var card = action.Kind == "written" ? null : _cards.LastOrDefault(e => e.Action!.Sql == action.Sql && e.Action.WindowId == action.WindowId);
         if (card?.Action is { } previous)
         {
             // One card per statement: its pending run and its run update the card of its write. A refused
@@ -456,10 +646,24 @@ internal sealed class AssistantSession : IDisposable
         }
 
         if (action.Sql is null) return; // nothing to show: the model tells the user why
-        card = Add(new ConversationEntry(EntryKind.Action) { Action = action, Detail = Detail(action) });
+        card = new ConversationEntry(EntryKind.Action) { Action = action, Detail = Detail(action) };
+        _cards.Add(card);
+        // Under the write_sql step that wrote it (still running: its end is posted after this), in the same answer.
+        var steps = _entries.SelectMany(e => e.Parts.Where(p => p.Tool == "write_sql" && p.Succeeded is null).Select(p => (Answer: e, Step: p))).ToList();
+        var (answer, step) = steps.LastOrDefault(s => s.Step.Sql == action.Sql);
+        if (step is null) (answer, step) = steps.LastOrDefault();
+        if (step is null)
+        {
+            Add(card);
+        }
+        else
+        {
+            step.Cards.Add(card);
+            card.Owner = answer;
+            Updated(card);
+        }
+
         if (action.Kind == "written") TrackUndo(card, action);
-        _typedAnswer = Done(_typedAnswer); // words after the card go below it
-        _voiceAnswer = Done(_voiceAnswer);
     }
 
     /// <summary>
@@ -511,9 +715,7 @@ internal sealed class AssistantSession : IDisposable
             return (string?)error?["message"] is { } message ? "Failed: " + message : $"Failed with error {(int?)error?["number"]}; its text is withheld at this data level.";
         }
 
-        if (outcome["resultSets"] is not JArray sets) return "Done.";
-        if (sets.Count == 0) return "Done; no rows returned.";
-        return string.Join(", ", sets.Select(s => (long?)s["rows"] is 1 ? "1 row" : ((long?)s["rows"] ?? 0).ToString("N0", CultureInfo.CurrentCulture) + " rows"));
+        return ToolSteps.RunSummary(outcome);
     }
 
     /// <summary>
@@ -532,15 +734,16 @@ internal sealed class AssistantSession : IDisposable
             var wordsOnly = index < _freshFrom;
             if (wordsOnly && entry.Kind != EntryKind.User) continue;
             var role = entry.Kind == EntryKind.User ? "user" : "model";
-            if (entry.Text.Length > 0) turns.Add(new ContextTurn(role, entry.Text));
+            var text = entry.Kind == EntryKind.User ? entry.Text : entry.Words;
+            if (text.Length > 0) turns.Add(new ContextTurn(role, text));
             if (!wordsOnly) turns.AddRange(entry.Images.Select(i => new ContextTurn(role, "", i.Data, i.Mime)));
         }
 
         return turns.Skip(Math.Max(0, turns.Count - RecentTurns)).ToList();
     }
 
-    /// <summary>Adds <paramref name="text"/> to a streaming entry, starting one when there is none.</summary>
-    private ConversationEntry Append(ConversationEntry? entry, string text, bool live, EntryKind kind = EntryKind.Assistant)
+    /// <summary>Adds <paramref name="text"/> to the user's streaming entry, starting one when there is none.</summary>
+    private ConversationEntry Append(ConversationEntry? entry, string text, bool live, EntryKind kind)
     {
         if (entry is null) return Add(new ConversationEntry(kind, text) { SeenByLive = live, SeenByText = !live, Streaming = true });
         entry.Text += text;
@@ -548,10 +751,12 @@ internal sealed class AssistantSession : IDisposable
         return entry;
     }
 
-    /// <summary>Marks a streaming entry complete; returns null for the field that held it.</summary>
-    private static ConversationEntry? Done(ConversationEntry? entry)
+    /// <summary>Marks a streaming entry complete (an answer stops thinking); returns null for the field that held it.</summary>
+    private ConversationEntry? Done(ConversationEntry? entry)
     {
-        if (entry is not null) entry.Streaming = false;
+        if (entry is not { Streaming: true }) return null;
+        entry.Streaming = false;
+        Updated(entry);
         return null;
     }
 
@@ -562,7 +767,8 @@ internal sealed class AssistantSession : IDisposable
         return entry;
     }
 
-    private void Updated(ConversationEntry entry) => EntryUpdated?.Invoke(entry);
+    /// <summary>The entry changed; a card is shown, and so redrawn, by its answer.</summary>
+    private void Updated(ConversationEntry entry) => EntryUpdated?.Invoke(entry.Owner ?? entry);
 
     private void Fail(string message, bool settings)
     {

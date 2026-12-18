@@ -377,17 +377,13 @@ internal sealed class AssistantControl : UserControl
         }
 
         _mic.ToolTip = listening ? "Voice mode is on: just talk, and pause when you are done. Press again (Ctrl+Alt+Space) or Esc to turn it off" : TalkTip;
-        ShowThinking();
     }
 
     private void OnEntryAdded()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         RefreshHeader(); // a USE may have moved the window to another database
-        ShowThinking();
     }
-
-    private void ShowThinking() => _view.SetThinking(Session.Busy && Session.Entries.LastOrDefault()?.Kind is not EntryKind.Assistant);
 
     /// <summary>The ring grows with the voice: the square root lifts quiet speech, which sits around 0.02–0.1.</summary>
     private void ShowLevel(double level)

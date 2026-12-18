@@ -96,11 +96,16 @@ internal sealed class AssistantVoice : IDisposable
         else StartTalk();
     }
 
-    /// <summary>Adds <paramref name="text"/> to the open session's context as a user turn it does not answer; nothing when no session is open.</summary>
-    public void SendContext(string text)
+    /// <summary>Adds <paramref name="turns"/> to the open session's context without asking it to answer; false when no session is open.</summary>
+    public bool SendContext(IReadOnlyList<ContextTurn> turns)
     {
-        if (_live is not { IsOpen: true } live) return; // a session opened later is set up with the newest context
-        lock (_gate) ChainLocked(() => live.SendTurnsAsync(new[] { new ContextTurn("user", text) }, turnComplete: false));
+        if (_live is not { IsOpen: true } live) return false;
+        if (turns.Count > 0)
+        {
+            lock (_gate) ChainLocked(() => live.SendTurnsAsync(turns, turnComplete: false));
+        }
+
+        return true;
     }
 
     /// <summary>Stops the spoken answer at once; its words still show.</summary>
