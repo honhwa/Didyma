@@ -35,7 +35,7 @@ public static class CodeSearch
         }
 
         var dbOrder = new Dictionary<string, int>();
-        var seenKeys = new HashSet<(string Database, string Schema, string Name, CodeKind Kind)>();
+        var seenKeys = new HashSet<(string Database, string Schema, string Name, CodeKind Kind, string Parent)>();
         var candidates = new List<CodeObject>();
 
         bool DbAllowed(string db) => query.Databases == null || query.Databases.Contains(db);
@@ -49,7 +49,7 @@ public static class CodeSearch
             foreach (var obj in index.Objects)
             {
                 if (!KindAllowed(obj.Kind)) continue;
-                seenKeys.Add((obj.Database, obj.Schema, obj.Name, obj.Kind));
+                seenKeys.Add(DedupKey(obj));
                 candidates.Add(obj);
             }
         }
@@ -59,8 +59,7 @@ public static class CodeSearch
             if (!dbOrder.ContainsKey(obj.Database)) dbOrder[obj.Database] = dbOrder.Count;
             if (!DbAllowed(obj.Database) || !KindAllowed(obj.Kind)) continue;
 
-            var key = (obj.Database, obj.Schema, obj.Name, obj.Kind);
-            if (!seenKeys.Add(key)) continue; // already reported from a code index
+            if (!seenKeys.Add(DedupKey(obj))) continue; // already reported from a code index
 
             candidates.Add(obj);
         }
@@ -121,6 +120,13 @@ public static class CodeSearch
             return Array.Empty<(int, int)>();
         }
     }
+
+    /// <summary>
+    /// The identity an object is deduped on: same database, schema, name and kind, and — since a column
+    /// name can repeat across tables in the same schema — the same parent too. Ordinal, case-insensitive.
+    /// </summary>
+    private static (string Database, string Schema, string Name, CodeKind Kind, string Parent) DedupKey(CodeObject obj) =>
+        (obj.Database.ToUpperInvariant(), obj.Schema.ToUpperInvariant(), obj.Name.ToUpperInvariant(), obj.Kind, (obj.Parent ?? string.Empty).ToUpperInvariant());
 
     private static int MatchKindOrder(string matchKind) => matchKind switch
     {

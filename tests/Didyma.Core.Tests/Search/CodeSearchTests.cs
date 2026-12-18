@@ -87,6 +87,23 @@ public class CodeSearchTests
     }
 
     [Fact]
+    public void Whole_word_rejects_an_embedded_candidate_but_keeps_a_later_standalone_one()
+    {
+        var definition = "SELECT FlightLegId, Id FROM ops.FlightLeg;";
+        var expectedStart = definition.IndexOf(" Id ", StringComparison.Ordinal) + 1;
+        var index = new CodeIndex("AeroOps", new[]
+        {
+            new CodeObject(1, "AeroOps", "ops", "GetFlightLegs", CodeKind.Procedure, null, definition, Modified),
+        }, Modified, 1);
+
+        var result = Find(new[] { index }, Array.Empty<CodeObject>(), Query("Id", wholeWord: true, matchOn: MatchOn.Code));
+
+        var hit = Assert.Single(result.Hits);
+        Assert.Equal(1, hit.HitCount);
+        Assert.Equal((expectedStart, 2), hit.Positions[0]);
+    }
+
+    [Fact]
     public void Wildcard_star_matches_any_run_of_characters()
     {
         var nameOnly = new[]
@@ -279,6 +296,24 @@ public class CodeSearchTests
     }
 
     [Fact]
+    public void Columns_with_the_same_name_in_different_tables_of_the_same_schema_are_all_reported()
+    {
+        var nameOnly = new[]
+        {
+            new CodeObject(1, "AeroOps", "ops", "FlightLegId", CodeKind.Column, "ops.FlightLeg", null, Modified),
+            new CodeObject(2, "AeroOps", "crm", "FlightLegId", CodeKind.Column, "crm.Booking", null, Modified),
+            new CodeObject(3, "AeroOps", "ops", "FlightLegId", CodeKind.Column, "ops.Gate", null, Modified),
+        };
+
+        var result = Find(Array.Empty<CodeIndex>(), nameOnly, Query("FlightLegId", matchOn: MatchOn.Name));
+
+        Assert.Equal(3, result.Hits.Count);
+        Assert.Contains(result.Hits, h => h.Object.Parent == "ops.FlightLeg");
+        Assert.Contains(result.Hits, h => h.Object.Parent == "crm.Booking");
+        Assert.Contains(result.Hits, h => h.Object.Parent == "ops.Gate");
+    }
+
+    [Fact]
     public void Detail_is_trimmed_centred_on_the_hit_and_at_most_200_characters()
     {
         var filler = new string('x', 300);
@@ -325,6 +360,19 @@ public class CodeSearchTests
         var result = Find(new[] { index }, Array.Empty<CodeObject>(), Query("FlightLegId", matchOn: MatchOn.Code));
 
         Assert.Equal(3, Assert.Single(result.Hits).HitCount);
+    }
+
+    [Fact]
+    public void Plain_matches_do_not_overlap()
+    {
+        var nameOnly = new[]
+        {
+            new CodeObject(1, "AeroOps", "ops", "aaaa", CodeKind.Table, null, null, Modified),
+        };
+
+        var result = Find(Array.Empty<CodeIndex>(), nameOnly, Query("aa", matchOn: MatchOn.Name));
+
+        Assert.Equal(2, Assert.Single(result.Hits).HitCount);
     }
 
     [Fact]
