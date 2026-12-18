@@ -16,6 +16,7 @@ internal sealed class FakeWebSocket : WebSocket
         Channel.CreateUnbounded<(byte[] Data, WebSocketMessageType Type, bool EndOfMessage)>();
     private readonly ConcurrentQueue<string> _sent = new();
     private volatile WebSocketState _state = WebSocketState.Open;
+    private int _reads;
 
     /// <summary>Whether a setup message is answered with setupComplete, as the server does.</summary>
     public bool AnswerSetup { get; init; } = true;
@@ -23,8 +24,14 @@ internal sealed class FakeWebSocket : WebSocket
     /// <summary>Every text frame the client sent or tried to send, in order (a send on a closed socket is recorded, then fails).</summary>
     public IReadOnlyList<string> Sent => _sent.ToArray();
 
-    /// <summary>Whether the client sent a close frame.</summary>
+    /// <summary>Whether the client started sending a close frame.</summary>
     public bool ClosedByClient { get; private set; }
+
+    /// <summary>When set, a client close waits for it, so the server can still send frames to the closing client.</summary>
+    public Task? CloseGate { get; init; }
+
+    /// <summary>How many times the client called ReceiveAsync: one more than the frames it has finished handling.</summary>
+    public int Reads => _reads;
 
     public override WebSocketCloseStatus? CloseStatus => _state is WebSocketState.Open ? null : WebSocketCloseStatus.NormalClosure;
 
@@ -47,6 +54,7 @@ internal sealed class FakeWebSocket : WebSocket
 
     public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref _reads);
         if (await _incoming.Reader.WaitToReadAsync(cancellationToken) && _incoming.Reader.TryRead(out var frame))
         {
             // Test frames are far smaller than the session's receive buffer.
@@ -68,13 +76,13 @@ internal sealed class FakeWebSocket : WebSocket
         return Task.CompletedTask;
     }
 
-    public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+    public override async Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
     {
         if (_state == WebSocketState.Aborted) throw new WebSocketException(WebSocketError.InvalidState);
         ClosedByClient = true;
+        if (CloseGate is not null) await CloseGate;
         _state = _state == WebSocketState.CloseReceived ? WebSocketState.Closed : WebSocketState.CloseSent;
         _incoming.Writer.TryComplete(); // the server answers with its own close
-        return Task.CompletedTask;
     }
 
     public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) =>

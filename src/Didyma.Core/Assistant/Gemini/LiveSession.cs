@@ -17,6 +17,8 @@ namespace Didyma.Core.Assistant.Gemini;
 /// </summary>
 public sealed class LiveSession : IDisposable
 {
+    private const int MaxReconnects = 3;
+    private static readonly TimeSpan ReconnectWindow = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
 
     private readonly Func<Uri, CancellationToken, Task<WebSocket>> _connect;
@@ -30,8 +32,11 @@ public sealed class LiveSession : IDisposable
     // Cancelled when the session ends: stops connects, sends and running tool calls (never disposed, so it is always safe to use).
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _toolCalls = new();
+    private readonly Queue<DateTime> _reconnects = new(); // times of recent reconnects; used under the send lock
     private volatile WebSocket? _socket;
     private volatile string? _handle;
+    private int _generations; // connections made so far; incremented under the send lock
+    private volatile int _current; // the connection whose events are handled: the last one to complete its setup
     private volatile bool _open;
     private int _started;
     private int _disposed;
@@ -61,6 +66,9 @@ public sealed class LiveSession : IDisposable
 
     /// <summary>How long a connect plus its setup may take.</summary>
     internal TimeSpan SetupTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>The clock the reconnect cap counts with.</summary>
+    internal Func<DateTime> Now { get; set; } = () => DateTime.UtcNow;
 
     /// <summary>Connects, sends the setup and waits until the server confirms it.</summary>
     /// <exception cref="TimeoutException">The setup was not confirmed within 15 seconds.</exception>
@@ -142,7 +150,8 @@ public sealed class LiveSession : IDisposable
             socket = await OpenSocketAsync(limit.Token).ConfigureAwait(false);
             var setup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var connected = socket;
-            _ = Task.Run(() => ReceiveLoopAsync(connected, setup));
+            var generation = ++_generations;
+            _ = Task.Run(() => ReceiveLoopAsync(connected, generation, setup));
             await connected.SendAsync(Utf8(LiveMessages.Setup(_config, handle)), WebSocketMessageType.Text, true, limit.Token).ConfigureAwait(false);
             using (limit.Token.Register(() => setup.TrySetCanceled()))
             {
@@ -176,11 +185,11 @@ public sealed class LiveSession : IDisposable
 
             // The URI holds the key, so the original exception (its message may quote the URI) is not passed on.
             var reason = ex.GetBaseException() == ex ? ex.Message : ex.Message + " (" + ex.GetBaseException().Message + ")";
-            throw new WebSocketException("Could not connect to Gemini Live: " + Scrub(reason));
+            throw new WebSocketException("Could not reach Gemini (proxy or network): " + Scrub(reason));
         }
     }
 
-    private async Task ReceiveLoopAsync(WebSocket socket, TaskCompletionSource<bool> setup)
+    private async Task ReceiveLoopAsync(WebSocket socket, int generation, TaskCompletionSource<bool> setup)
     {
         var buffer = new byte[16 * 1024];
         using var message = new MemoryStream();
@@ -201,7 +210,7 @@ public sealed class LiveSession : IDisposable
                 if (!result.EndOfMessage) continue;
                 var json = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
                 message.SetLength(0);
-                foreach (var e in LiveMessages.Parse(json)) Handle(socket, setup, e);
+                foreach (var e in LiveMessages.Parse(json)) Handle(socket, generation, setup, e);
             }
         }
         catch (Exception)
@@ -215,14 +224,18 @@ public sealed class LiveSession : IDisposable
         await ReconnectAsync(socket).ConfigureAwait(false);
     }
 
-    private void Handle(WebSocket socket, TaskCompletionSource<bool> setup, LiveEvent e)
+    private void Handle(WebSocket socket, int generation, TaskCompletionSource<bool> setup, LiveEvent e)
     {
         if (_stop.IsCancellationRequested) return;
+        if (e is SetupComplete && !setup.Task.IsCompleted)
+        {
+            _current = generation; // the swap: from here on, whatever the replaced socket still delivers is dropped
+            setup.TrySetResult(true);
+        }
+
+        if (generation != _current) return;
         switch (e)
         {
-            case SetupComplete:
-                setup.TrySetResult(true);
-                break;
             case Resumption { Resumable: true, Handle: { Length: > 0 } handle }:
                 _handle = handle;
                 break;
@@ -280,7 +293,10 @@ public sealed class LiveSession : IDisposable
         }
     }
 
-    /// <summary>Replaces <paramref name="from"/> with a connection resumed from the last handle. If that fails the session ends. Never throws.</summary>
+    /// <summary>
+    /// Replaces <paramref name="from"/> with a connection resumed from the last handle. If that fails, or the cap of
+    /// reconnects within a minute is reached, the session ends. Never throws.
+    /// </summary>
     private async Task ReconnectAsync(WebSocket from)
     {
         var failed = false;
@@ -289,15 +305,16 @@ public sealed class LiveSession : IDisposable
         {
             // Already replaced (a goAway, then the close that follows it), not yet set up, or the session is over.
             if (!IsOpen || _socket != from) return;
-            await ConnectAsync(_handle, CancellationToken.None).ConfigureAwait(false);
+            failed = !CountReconnect();
+            if (!failed) await ConnectAsync(_handle, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {
             failed = true;
-            _open = false;
         }
         finally
         {
+            if (failed) _open = false;
             _sendLock.Release();
         }
 
@@ -308,6 +325,16 @@ public sealed class LiveSession : IDisposable
         }
 
         await CloseAsync(from).ConfigureAwait(false);
+    }
+
+    /// <summary>Records a reconnect, unless <see cref="MaxReconnects"/> already happened within <see cref="ReconnectWindow"/> (a server that keeps dropping the session). The caller holds the send lock.</summary>
+    private bool CountReconnect()
+    {
+        var now = Now();
+        while (_reconnects.Count > 0 && now - _reconnects.Peek() >= ReconnectWindow) _reconnects.Dequeue();
+        if (_reconnects.Count >= MaxReconnects) return false;
+        _reconnects.Enqueue(now);
+        return true;
     }
 
     private void Raise(LiveEvent e)

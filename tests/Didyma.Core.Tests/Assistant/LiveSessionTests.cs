@@ -207,6 +207,84 @@ public class LiveSessionTests
     }
 
     [Fact]
+    public async Task A_late_handle_from_the_replaced_socket_is_ignored()
+    {
+        var closeGate = new TaskCompletionSource();
+        var server = new Server(n => new FakeWebSocket { CloseGate = n == 0 ? closeGate.Task : null });
+        using var session = server.Session();
+        var handles = new ConcurrentQueue<string?>();
+        session.Received += e =>
+        {
+            if (e is Resumption resumption) handles.Enqueue(resumption.Handle);
+        };
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+        var first = server.Socket(0);
+
+        first.Receive("""{"sessionResumptionUpdate":{"newHandle":"handle-1","resumable":true}}""");
+        first.Receive("""{"goAway":{"timeLeft":"10s"}}""");
+        await Until(() => first.ClosedByClient); // swapped; the gate keeps the first socket readable
+        server.Socket(1).Receive("""{"sessionResumptionUpdate":{"newHandle":"handle-2","resumable":true}}""");
+        await Until(() => handles.Contains("handle-2"));
+        first.Receive("""{"sessionResumptionUpdate":{"newHandle":"stale-handle","resumable":true}}""");
+        await Until(() => first.Reads >= 5); // setupComplete, handle-1, goAway and the stale update all handled
+        closeGate.SetResult();
+
+        server.Socket(1).Receive("""{"goAway":{"timeLeft":"10s"}}""");
+        await Until(() => server.Count == 3 && server.Socket(2).Sent.Count > 0);
+
+        Assert.Equal("handle-2", (string?)JObject.Parse(server.Socket(2).Sent[0])["setup"]?["sessionResumption"]?["handle"]);
+        Assert.DoesNotContain("stale-handle", handles);
+    }
+
+    [Fact]
+    public async Task A_server_that_keeps_dropping_the_session_ends_it_after_three_reconnects()
+    {
+        var server = new Server(_ =>
+        {
+            var socket = new FakeWebSocket { AnswerSetup = false };
+            socket.Receive("""{"setupComplete":{}}""");
+            socket.CloseFromServer();
+            return socket;
+        });
+        using var session = server.Session();
+        var errors = new ConcurrentQueue<string>();
+        session.Received += e =>
+        {
+            if (e is ServerError error) errors.Enqueue(error.Message);
+        };
+
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+        await Until(() => errors.Contains("Disconnected"));
+
+        Assert.Equal(4, server.Count);
+        Assert.False(session.IsOpen);
+    }
+
+    [Fact]
+    public async Task Reconnects_older_than_a_minute_no_longer_count_against_the_cap()
+    {
+        var server = new Server();
+        using var session = server.Session();
+        var now = new DateTime(2026, 12, 18, 9, 0, 0, DateTimeKind.Utc);
+        session.Now = () => now;
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+
+        for (var i = 0; i < 3; i++)
+        {
+            var socket = server.Socket(i);
+            socket.CloseFromServer();
+            await Until(() => socket.ClosedByClient);
+        }
+
+        now = now.AddSeconds(61);
+        server.Socket(3).CloseFromServer();
+        await Until(() => server.Socket(3).ClosedByClient);
+
+        Assert.Equal(5, server.Count);
+        Assert.True(session.IsOpen);
+    }
+
+    [Fact]
     public async Task After_an_unexpected_close_audio_waits_for_the_reconnect()
     {
         var server = new Server(n => new FakeWebSocket { AnswerSetup = n == 0 });
@@ -293,7 +371,7 @@ public class LiveSessionTests
         var error = await Assert.ThrowsAsync<WebSocketException>(() => session.StartAsync(CancellationToken.None)).WaitAsync(Wait);
 
         Assert.Equal(LiveSession.Endpoint.AbsoluteUri + "?key=" + Uri.EscapeDataString(key), used!.AbsoluteUri);
-        Assert.StartsWith("Could not connect to Gemini Live: Unable to connect to ", error.Message);
+        Assert.StartsWith("Could not reach Gemini (proxy or network): Unable to connect to ", error.Message);
         Assert.Contains("Proxy refused", error.Message);
         Assert.DoesNotContain(key, error.ToString());
         Assert.DoesNotContain(Uri.EscapeDataString(key), error.ToString());
