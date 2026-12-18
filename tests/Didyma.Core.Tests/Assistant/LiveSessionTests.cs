@@ -174,6 +174,105 @@ public class LiveSessionTests
     }
 
     [Fact]
+    public async Task A_tool_call_from_the_replaced_socket_is_not_answered_on_the_new_one()
+    {
+        var server = new Server();
+        var token = new TaskCompletionSource<CancellationToken>();
+        var finish = new TaskCompletionSource<JObject>();
+        using var session = server.Session((_, ct) =>
+        {
+            token.SetResult(ct);
+            return finish.Task;
+        });
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+        var first = server.Socket(0);
+        first.Receive(ToolCallFrame);
+        await token.Task.WaitAsync(Wait);
+
+        first.Receive("""{"goAway":{"timeLeft":"10s"}}""");
+        await Until(() => server.Count == 2 && first.ClosedByClient);
+        finish.SetResult(new JObject { ["count"] = 3 });
+        await Task.Delay(100);
+
+        Assert.Empty(Responses(server.Socket(1)));
+        Assert.Empty(Responses(first));
+    }
+
+    [Fact]
+    public async Task A_send_on_a_connection_that_just_died_says_disconnected()
+    {
+        var server = new Server();
+        using var session = server.Session();
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+
+        server.Socket(0).FailSends = true;
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => session.SendAudioAsync(new byte[] { 1 })).WaitAsync(Wait);
+
+        Assert.Equal("Disconnected", error.Message);
+    }
+
+    [Fact]
+    public async Task Talking_through_a_reconnect_restarts_the_activity_on_the_new_socket()
+    {
+        var server = new Server();
+        using var session = server.Session();
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+
+        await session.BeginTalkAsync();
+        server.Socket(0).CloseFromServer();
+        await Until(() => server.Socket(0).ClosedByClient);
+        await session.SendAudioAsync(new byte[] { 1, 2 });
+
+        var sent = server.Socket(1).Sent.Select(JObject.Parse).ToArray();
+        Assert.NotNull(sent[0]["setup"]);
+        Assert.NotNull(sent[1]["realtimeInput"]?["activityStart"]);
+        Assert.NotNull(sent[2]["realtimeInput"]?["audio"]);
+
+        await session.EndTalkAsync();
+        server.Socket(1).CloseFromServer();
+        await Until(() => server.Socket(1).ClosedByClient);
+
+        Assert.Single(server.Socket(2).Sent); // only the setup: the user is no longer talking
+    }
+
+    [Fact]
+    public async Task Dispose_during_start_does_not_throw_and_leaves_the_session_closed()
+    {
+        var server = new Server(_ => new FakeWebSocket { AnswerSetup = false });
+        var session = server.Session();
+        var start = session.StartAsync(CancellationToken.None);
+        await Until(() => server.Count == 1 && server.Socket(0).Sent.Count == 1);
+
+        session.Dispose();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => start).WaitAsync(Wait);
+        await Until(() => server.Socket(0).State == WebSocketState.Aborted);
+        Assert.False(session.IsOpen);
+    }
+
+    [Fact]
+    public async Task Dispose_during_a_reconnect_does_not_throw_and_leaves_the_session_closed()
+    {
+        var server = new Server(n => new FakeWebSocket { AnswerSetup = n == 0 });
+        var session = server.Session();
+        var errors = new ConcurrentQueue<string>();
+        session.Received += e =>
+        {
+            if (e is ServerError error) errors.Enqueue(error.Message);
+        };
+        await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
+        server.Socket(0).Receive("""{"goAway":{"timeLeft":"10s"}}""");
+        await Until(() => server.Count == 2 && server.Socket(1).Sent.Count == 1);
+
+        session.Dispose();
+
+        await Until(() => server.Socket(1).State == WebSocketState.Aborted && server.Socket(0).ClosedByClient);
+        Assert.False(session.IsOpen);
+        Assert.Empty(errors); // disposed, not disconnected
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.BeginTalkAsync()).WaitAsync(Wait);
+    }
+
+    [Fact]
     public async Task A_throwing_event_handler_does_not_stop_the_session()
     {
         var server = new Server();

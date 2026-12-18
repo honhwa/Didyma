@@ -38,6 +38,7 @@ public sealed class LiveSession : IDisposable
     private int _generations; // connections made so far; incremented under the send lock
     private volatile int _current; // the connection whose events are handled: the last one to complete its setup
     private volatile bool _open;
+    private bool _talking; // between BeginTalkAsync and EndTalkAsync; used under the send lock
     private int _started;
     private int _disposed;
 
@@ -88,14 +89,14 @@ public sealed class LiveSession : IDisposable
         }
     }
 
-    /// <summary>Marks the start of the user's speech (push-to-talk pressed).</summary>
-    public Task BeginTalkAsync() => SendAsync(LiveMessages.ActivityStart());
+    /// <summary>Marks the start of the user's speech (push-to-talk pressed); a reconnect before <see cref="EndTalkAsync"/> marks it again on the new connection.</summary>
+    public Task BeginTalkAsync() => SendAsync(LiveMessages.ActivityStart(), talking: true);
 
     /// <summary>Sends a chunk of 16 kHz mono 16-bit PCM audio.</summary>
     public Task SendAudioAsync(byte[] pcm) => SendAsync(LiveMessages.Audio(pcm));
 
     /// <summary>Marks the end of the user's speech (push-to-talk released).</summary>
-    public Task EndTalkAsync() => SendAsync(LiveMessages.ActivityEnd());
+    public Task EndTalkAsync() => SendAsync(LiveMessages.ActivityEnd(), talking: false);
 
     /// <summary>Sends text or image turns, such as context replayed before the conversation starts.</summary>
     public Task SendTurnsAsync(IReadOnlyList<ContextTurn> turns, bool turnComplete) => SendAsync(LiveMessages.Turns(turns, turnComplete));
@@ -124,14 +125,24 @@ public sealed class LiveSession : IDisposable
     }
 
     /// <summary>Sends one message; waits for a reconnect in progress (bounded by its setup timeout).</summary>
-    /// <exception cref="InvalidOperationException">The session is not open.</exception>
-    private async Task SendAsync(string json)
+    /// <param name="talking">Whether the user is talking once this message is sent, so a reconnect can mark the activity again.</param>
+    /// <param name="expected">When given, nothing is sent unless this is still the session's connection.</param>
+    /// <param name="drop">Once cancelled, nothing is sent.</param>
+    /// <exception cref="InvalidOperationException">The session is not open, or its connection just failed (message "Disconnected").</exception>
+    private async Task SendAsync(string json, bool? talking = null, WebSocket? expected = null, CancellationToken drop = default)
     {
         await _sendLock.WaitAsync().ConfigureAwait(false);
         try
         {
+            if ((expected is not null && _socket != expected) || drop.IsCancellationRequested) return;
             if (!IsOpen) throw new InvalidOperationException("The live session is not open.");
+            if (talking is { } value) _talking = value;
             await _socket!.SendAsync(Utf8(json), WebSocketMessageType.Text, true, _stop.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException)
+        {
+            // The receive loop sees the same failure and reconnects; the socket's own error says nothing more useful.
+            throw new InvalidOperationException("Disconnected");
         }
         finally
         {
@@ -145,10 +156,10 @@ public sealed class LiveSession : IDisposable
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop.Token);
         limit.CancelAfter(SetupTimeout);
         WebSocket? socket = null;
+        var setup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             socket = await OpenSocketAsync(limit.Token).ConfigureAwait(false);
-            var setup = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var connected = socket;
             var generation = ++_generations;
             _ = Task.Run(() => ReceiveLoopAsync(connected, generation, setup));
@@ -162,6 +173,8 @@ public sealed class LiveSession : IDisposable
         }
         catch (Exception)
         {
+            // Nobody awaits the setup any more: settle it, or observe the receive loop's fault on it, so nothing goes unobserved.
+            if (!setup.TrySetCanceled()) _ = setup.Task.Exception;
             socket?.Dispose();
             if (limit.IsCancellationRequested && !ct.IsCancellationRequested && !_stop.IsCancellationRequested)
             {
@@ -177,7 +190,8 @@ public sealed class LiveSession : IDisposable
         var uri = new Uri(Endpoint.AbsoluteUri + "?key=" + Uri.EscapeDataString(_apiKey));
         try
         {
-            return await _connect(uri, ct).ConfigureAwait(false);
+            // Off the caller's thread: on .NET Framework, ClientWebSocket.ConnectAsync detects the proxy and resolves DNS synchronously.
+            return await Task.Run(() => _connect(uri, ct)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -248,7 +262,7 @@ public sealed class LiveSession : IDisposable
                     // Registered here, before the next message is read, so a cancellation right behind the call finds it.
                     var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                     _toolCalls[call.Id] = cancel;
-                    _ = Task.Run(() => AnswerAsync(call, cancel));
+                    _ = Task.Run(() => AnswerAsync(call, cancel, socket));
                 }
 
                 break;
@@ -264,7 +278,8 @@ public sealed class LiveSession : IDisposable
         Raise(e);
     }
 
-    private async Task AnswerAsync(ToolCall call, CancellationTokenSource cancel)
+    /// <summary>Runs one tool call and answers it on <paramref name="socket"/>, the connection that made the call (a resumed session never issued its id).</summary>
+    private async Task AnswerAsync(ToolCall call, CancellationTokenSource cancel, WebSocket socket)
     {
         try
         {
@@ -278,9 +293,8 @@ public sealed class LiveSession : IDisposable
                 response = new JObject { ["error"] = ex.Message };
             }
 
-            // Withdrawn by the model or the session ended meanwhile: the answer is not wanted.
-            if (cancel.IsCancellationRequested) return;
-            await SendAsync(LiveMessages.ToolResponse(new[] { (call.Id, call.Name, response) })).ConfigureAwait(false);
+            // Dropped under the send lock if the model withdrew the call, the session ended or the connection was replaced meanwhile.
+            await SendAsync(LiveMessages.ToolResponse(new[] { (call.Id, call.Name, response) }), expected: socket, drop: cancel.Token).ConfigureAwait(false);
         }
         catch (Exception)
         {
@@ -306,7 +320,13 @@ public sealed class LiveSession : IDisposable
             // Already replaced (a goAway, then the close that follows it), not yet set up, or the session is over.
             if (!IsOpen || _socket != from) return;
             failed = !CountReconnect();
-            if (!failed) await ConnectAsync(_handle, CancellationToken.None).ConfigureAwait(false);
+            if (!failed)
+            {
+                await ConnectAsync(_handle, CancellationToken.None).ConfigureAwait(false);
+
+                // Still under the lock, so the new connection hears the activity start before any further audio.
+                if (_talking) await _socket!.SendAsync(Utf8(LiveMessages.ActivityStart()), WebSocketMessageType.Text, true, _stop.Token).ConfigureAwait(false);
+            }
         }
         catch (Exception)
         {

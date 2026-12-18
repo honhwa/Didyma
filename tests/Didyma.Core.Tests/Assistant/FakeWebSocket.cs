@@ -27,6 +27,9 @@ internal sealed class FakeWebSocket : WebSocket
     /// <summary>Whether the client started sending a close frame.</summary>
     public bool ClosedByClient { get; private set; }
 
+    /// <summary>When true, sends fail as on a connection that just died.</summary>
+    public bool FailSends { get; set; }
+
     /// <summary>When set, a client close waits for it, so the server can still send frames to the closing client.</summary>
     public Task? CloseGate { get; init; }
 
@@ -71,6 +74,7 @@ internal sealed class FakeWebSocket : WebSocket
     {
         var text = Encoding.UTF8.GetString(buffer.Array!, buffer.Offset, buffer.Count);
         _sent.Enqueue(text);
+        if (FailSends) throw new WebSocketException(WebSocketError.ConnectionClosedPrematurely);
         if (_state is not (WebSocketState.Open or WebSocketState.CloseReceived)) throw new WebSocketException(WebSocketError.InvalidState);
         if (AnswerSetup && text.StartsWith("{\"setup\"", StringComparison.Ordinal)) Receive("{\"setupComplete\":{}}");
         return Task.CompletedTask;
