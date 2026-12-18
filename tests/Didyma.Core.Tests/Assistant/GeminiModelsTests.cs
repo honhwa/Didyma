@@ -129,6 +129,27 @@ public class GeminiModelsTests
         Assert.Equal(new[] { "apple", "banana", "Cherry" }, GeminiModels.ForText(models).Select(m => m.DisplayName));
     }
 
+    [Fact]
+    public void Format_joins_the_display_name_and_the_id()
+    {
+        var model = new GeminiModel("gemini-3.8-flash", "Gemini 3.8 Flash", Array.Empty<string>());
+
+        Assert.Equal("Gemini 3.8 Flash · gemini-3.8-flash", GeminiModels.Format(model));
+    }
+
+    [Fact]
+    public void ParseId_takes_the_part_after_the_last_separator()
+    {
+        Assert.Equal("gemini-3.8-flash", GeminiModels.ParseId("Gemini 3.8 Flash · gemini-3.8-flash"));
+    }
+
+    [Fact]
+    public void ParseId_keeps_a_plain_id_as_is()
+    {
+        Assert.Equal("gemini-4-neon", GeminiModels.ParseId("gemini-4-neon"));
+        Assert.Equal("gemini-4-neon", GeminiModels.ParseId("  gemini-4-neon  "));
+    }
+
     private static (HttpClient Http, FakeHandler Handler) NewClient()
     {
         var handler = new FakeHandler();

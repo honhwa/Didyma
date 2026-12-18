@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-
+using System.Net;
+using System.Net.Http;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -12,7 +14,10 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using Didyma.Core.Assistant.Gemini;
 using Didyma.Core.Settings;
+using Didyma.Ssms.Assistant;
+using Microsoft.VisualStudio.Shell;
 
 namespace Didyma.Ssms.Options;
 
@@ -31,6 +36,12 @@ internal sealed class SettingsWindow : Window
 
     private static SettingsWindow? s_open;
 
+    // Fetched once per SSMS session and shared by the voice and text model pickers; cleared when the key changes.
+    private static readonly HttpClient s_http = NewHttpClient();
+    private static IReadOnlyList<GeminiModel>? s_models;
+    private static string? s_modelsError;
+    private static bool s_modelsLoading;
+
     private readonly DidymaSettings _settings = UserSettings.Current.Clone();
     private readonly StackPanel _nav = new();
     private readonly StackPanel _rows = new();
@@ -41,16 +52,21 @@ internal sealed class SettingsWindow : Window
     private int _section;
 
     /// <summary>Opens the window, or brings the open one forward.</summary>
-    public static void ShowSingle()
+    public static void ShowSingle() => ShowSingle(null);
+
+    /// <summary>Opens the window at the given section's title (or where it already is, if null), or brings the open one forward.</summary>
+    public static void ShowSingle(string? section)
     {
         if (s_open is { } open)
         {
             open.Activate();
+            if (section is not null) open.OpenSection(section);
             return;
         }
 
         s_open = new SettingsWindow();
         s_open.Closed += (_, _) => s_open = null;
+        if (section is not null) s_open.OpenSection(section);
         s_open.Show();
     }
 
@@ -211,6 +227,19 @@ internal sealed class SettingsWindow : Window
         return grid;
     }
 
+    /// <summary>Switches to the section with this title, if there is one; otherwise does nothing.</summary>
+    private void OpenSection(string title)
+    {
+        for (var i = 0; i < SettingsCatalog.Sections.Count; i++)
+        {
+            if (SettingsCatalog.Sections[i].Title == title)
+            {
+                ShowSection(i);
+                return;
+            }
+        }
+    }
+
     private void ShowSection(int index)
     {
         _section = index;
@@ -226,10 +255,19 @@ internal sealed class SettingsWindow : Window
         }
 
         var section = SettingsCatalog.Sections[index];
+        if (section.Title == "Assistant") EnsureModelsLoaded();
         _title.Text = section.Title;
         _summary.Text = section.Summary;
         foreach (var item in section.Items) AddRow(item, null);
         Refresh();
+    }
+
+    /// <summary>Redraws whatever is currently shown (a section or search results), after a key or model list change.</summary>
+    private void RebuildCurrentView()
+    {
+        var query = _search.Text.Trim();
+        if (query.Length > 0) ShowSearch(query);
+        else ShowSection(_section);
     }
 
     private void ShowSearch(string text)
@@ -264,6 +302,18 @@ internal sealed class SettingsWindow : Window
         {
             // A line of text needs the row's width: it goes under the label.
             text.Children.Add(TextFor(item));
+        }
+        else if (item.Kind == SettingKind.ApiKey)
+        {
+            text.Children.Add(ApiKeyFor(item));
+        }
+        else if (item.Kind == SettingKind.Model)
+        {
+            text.Children.Add(ModelFor(item));
+        }
+        else if (item.Kind == SettingKind.Note)
+        {
+            // Informational text only; the label and note above are the whole row.
         }
         else
         {
@@ -418,6 +468,270 @@ internal sealed class SettingsWindow : Window
         };
         return box;
     }
+
+    /// <summary>The key as a password box, with Show, Test, Save and Remove; saved as DPAPI in <see cref="AssistantKey"/>, never in settings.ini.</summary>
+    private FrameworkElement ApiKeyFor(SettingItem item)
+    {
+        var passwordBox = new PasswordBox
+        {
+            Padding = new Thickness(8, 6, 8, 6),
+            Background = Brush(Hover),
+            Foreground = Brush(Ink),
+            CaretBrush = Brush(Ink),
+            BorderBrush = Brush(Line),
+            BorderThickness = new Thickness(1),
+            FontSize = 13,
+        };
+        var textBox = new TextBox
+        {
+            Padding = new Thickness(8, 6, 8, 6),
+            Background = Brush(Hover),
+            Foreground = Brush(Ink),
+            CaretBrush = Brush(Ink),
+            BorderBrush = Brush(Line),
+            BorderThickness = new Thickness(1),
+            FontSize = 13,
+            Visibility = Visibility.Collapsed,
+        };
+        AutomationProperties.SetName(passwordBox, item.Label);
+        AutomationProperties.SetName(textBox, item.Label);
+
+        var status = new TextBlock { FontSize = 12.5, Foreground = Brush(Muted), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
+        status.Text = AssistantKey.Exists ? "A key is stored for your Windows user." : "";
+
+        string CurrentKey() => (textBox.Visibility == Visibility.Visible ? textBox.Text : passwordBox.Password).Trim();
+
+        var dirty = false;
+        passwordBox.PasswordChanged += (_, _) => dirty = true;
+        textBox.TextChanged += (_, _) => dirty = true;
+
+        void Save()
+        {
+            // Updates state in place rather than rebuilding the section: this can run from a control
+            // losing focus to one of this row's own buttons, and rebuilding mid-click would drop that click.
+            var key = CurrentKey();
+            if (key.Length == 0) return;
+            try
+            {
+                AssistantKey.Save(key);
+            }
+            catch (Exception ex)
+            {
+                status.Text = ex.Message;
+                return;
+            }
+
+            dirty = false;
+            s_models = null;
+            s_modelsError = null;
+            status.Text = "A key is stored for your Windows user.";
+            EnsureModelsLoaded();
+        }
+
+        passwordBox.LostKeyboardFocus += (_, _) => { if (dirty) Save(); };
+        textBox.LostKeyboardFocus += (_, _) => { if (dirty) Save(); };
+
+        var show = SmallButton("Show");
+        show.Click += (_, _) =>
+        {
+            if (textBox.Visibility == Visibility.Visible)
+            {
+                passwordBox.Password = textBox.Text;
+                textBox.Visibility = Visibility.Collapsed;
+                passwordBox.Visibility = Visibility.Visible;
+                show.Content = "Show";
+            }
+            else
+            {
+                textBox.Text = passwordBox.Password;
+                passwordBox.Visibility = Visibility.Collapsed;
+                textBox.Visibility = Visibility.Visible;
+                show.Content = "Hide";
+            }
+        };
+
+        var test = SmallButton("Test");
+        test.Click += (_, _) =>
+        {
+            var key = CurrentKey();
+            if (key.Length == 0)
+            {
+                status.Text = "Enter a key first.";
+                return;
+            }
+
+            test.IsEnabled = false;
+            status.Text = "Testing…";
+            _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+            {
+                string result;
+                try
+                {
+                    var models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
+                    result = $"Key works: {models.Count} models";
+                }
+                catch (GeminiException ex)
+                {
+                    result = ex.Message;
+                }
+
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                status.Text = result;
+                test.IsEnabled = true;
+            });
+        };
+
+        var save = SmallButton("Save");
+        save.Click += (_, _) => Save();
+
+        var remove = SmallButton("Remove");
+        remove.Click += (_, _) =>
+        {
+            AssistantKey.Remove();
+            s_models = null;
+            s_modelsError = null;
+            RebuildCurrentView();
+        };
+
+        var field = new Grid();
+        field.Children.Add(passwordBox);
+        field.Children.Add(textBox);
+
+        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        DockPanel.SetDock(remove, Dock.Right);
+        DockPanel.SetDock(save, Dock.Right);
+        DockPanel.SetDock(test, Dock.Right);
+        DockPanel.SetDock(show, Dock.Right);
+        row.Children.Add(remove);
+        row.Children.Add(save);
+        row.Children.Add(test);
+        row.Children.Add(show);
+        row.Children.Add(field);
+
+        var panel = new StackPanel();
+        panel.Children.Add(row);
+        panel.Children.Add(status);
+        return panel;
+    }
+
+    /// <summary>
+    /// The voice or text model picker: an editable combo of "Display name · id", filled from the key's models
+    /// (fetched once per session, shared by both pickers), or just the current id without a key.
+    /// </summary>
+    private FrameworkElement ModelFor(SettingItem item)
+    {
+        var isVoice = item.Property == nameof(DidymaSettings.AssistantVoiceModel);
+        var currentId = (string)Get(item.Property);
+
+        var available = s_models is null ? Array.Empty<GeminiModel>() : (isVoice ? GeminiModels.ForVoice(s_models) : GeminiModels.ForText(s_models));
+        var entries = available.Select(GeminiModels.Format).ToList();
+        if (!entries.Any(e => GeminiModels.ParseId(e) == currentId)) entries.Insert(0, currentId);
+
+        var combo = new ComboBox
+        {
+            IsEditable = true,
+            Background = Brush(Hover),
+            Foreground = Brush(Ink),
+            BorderBrush = Brush(Line),
+            BorderThickness = new Thickness(1),
+            FontSize = 13.5,
+            ItemsSource = entries,
+            Text = entries.FirstOrDefault(e => GeminiModels.ParseId(e) == currentId) ?? currentId,
+        };
+        AutomationProperties.SetName(combo, item.Label);
+
+        void Commit()
+        {
+            var id = GeminiModels.ParseId(combo.Text);
+            if (id.Length > 0) Set(item.Property, id);
+        }
+
+        combo.LostKeyboardFocus += (_, _) => Commit();
+        combo.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) Commit();
+        };
+
+        var refresh = SmallButton("Refresh");
+        refresh.Click += (_, _) =>
+        {
+            if (!AssistantKey.Exists)
+            {
+                s_modelsError = "Add your Gemini API key first.";
+                RebuildCurrentView();
+                return;
+            }
+
+            s_models = null;
+            FetchModels();
+            RebuildCurrentView();
+        };
+
+        var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        DockPanel.SetDock(refresh, Dock.Right);
+        row.Children.Add(refresh);
+        row.Children.Add(combo);
+
+        var panel = new StackPanel();
+        panel.Children.Add(row);
+        var message = s_modelsLoading ? "Loading models…" : s_modelsError;
+        if (!string.IsNullOrEmpty(message)) panel.Children.Add(new TextBlock { Text = message, FontSize = 12.5, Foreground = Brush(Muted), Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap });
+        return panel;
+    }
+
+    /// <summary>Starts fetching the model list when a key exists, none is cached yet and no fetch is already running.</summary>
+    private void EnsureModelsLoaded()
+    {
+        if (!AssistantKey.Exists || s_models is not null || s_modelsLoading) return;
+        FetchModels();
+    }
+
+    private void FetchModels()
+    {
+        var key = AssistantKey.Load();
+        if (key is null) return;
+        s_modelsLoading = true;
+        s_modelsError = null;
+        _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+        {
+            try
+            {
+                var models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                s_models = models;
+            }
+            catch (GeminiException ex)
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                s_modelsError = ex.Message;
+            }
+
+            s_modelsLoading = false;
+            RebuildCurrentView();
+        });
+    }
+
+    /// <summary>An HttpClient through the system proxy with default credentials, static and reused.</summary>
+    private static HttpClient NewHttpClient()
+    {
+        var proxy = WebRequest.DefaultWebProxy;
+        if (proxy is not null && proxy.Credentials is null) proxy.Credentials = CredentialCache.DefaultCredentials;
+        return new HttpClient(new HttpClientHandler { Proxy = proxy, UseProxy = proxy is not null });
+    }
+
+    private static Button SmallButton(string text) => new()
+    {
+        Content = text,
+        Padding = new Thickness(12, 5, 12, 5),
+        Margin = new Thickness(8, 0, 0, 0),
+        Foreground = Brush(Ink),
+        Background = Brush(Hover),
+        BorderBrush = Brush(Line),
+        BorderThickness = new Thickness(1),
+        FontSize = 12.5,
+        Cursor = Cursors.Hand,
+        Template = FlatButton(),
+    };
 
     /// <summary>Greys out every row whose parent switch says it does not apply.</summary>
     private void Refresh()

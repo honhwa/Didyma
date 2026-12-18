@@ -59,6 +59,16 @@ public static class GeminiModels
 
     private static readonly string[] ExcludedFromText = { "embedding", "-image", "-tts", "transcribe", "aqa" };
 
+    /// <summary>The model picker's text for one model: "Display name · id".</summary>
+    public static string Format(GeminiModel model) => model.DisplayName + " · " + model.Id;
+
+    /// <summary>The id from a picker's text: the part after the last " · ", or the whole text when there is none.</summary>
+    public static string ParseId(string text)
+    {
+        var separator = text.LastIndexOf(" · ", StringComparison.Ordinal);
+        return (separator < 0 ? text : text.Substring(separator + 3)).Trim();
+    }
+
     private static IReadOnlyList<GeminiModel> Sorted(IEnumerable<GeminiModel> models) =>
         models.OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
 }
