@@ -774,7 +774,7 @@ internal sealed class SettingsWindow : Window
     {
         var panel = new StackPanel();
         panel.Children.Add(Paragraph($"Didyma {BuildInfo.Version}, developed by {Brand.Author}. Free and open source under the MIT license."));
-        panel.Children.Add(Paragraph("Didyma reads only catalog metadata from the servers your query windows are connected to, with your own credentials. Nothing leaves your machine."));
+        panel.Children.Add(Paragraph("Didyma reads only catalog metadata from the servers your query windows are connected to, with your own credentials. Nothing leaves your machine, except what you send to Gemini from the Assistant; see Settings › Assistant."));
         panel.Children.Add(Paragraph("Settings: " + UserSettings.FilePath));
         panel.Children.Add(Paragraph("Snippets: " + SnippetStore.Folder));
 

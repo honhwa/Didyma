@@ -48,8 +48,39 @@ learn what comes next.
 | **Query Insights** | After every run the status bar says what it cost: `2.1 s · CPU 840 ms · 45,210 reads (353 MB) · waits PAGEIOLATCH_SH 820 ms`. *Didyma › Query Insights* adds the `SET STATISTICS IO / TIME` output as a table per table and per statement, and the findings of the plan with what to do about each: missing indexes with a ready `CREATE INDEX`, implicit conversions, lookups, large scans, spills, row estimates far off, memory grants. *Didyma › Analyze Plan* compiles the statement at the caret without running it. The query history records each run's CPU and reads and marks a run far costlier than the earlier runs of the same query. |
 | **Your way** | *Didyma › Settings* opens Didyma's own settings window: sections for completion, aliases and joins, Tab, the editor, the catalog, history, safety and the results grid, a search over every setting, and each change saved as you make it. |
 | **Editor navigation** | The name or `@variable` at the caret lights up wherever its batch uses it, and `BEGIN`, `END` or `CASE` lights up its partner. Hover a table, alias, column, function or variable to see its columns, type or signature, with the same descriptions, indexes and classifications as the list. Statements can be selected, stepped through and run one at a time, aliases and variables renamed with `F2`, and `--region name` … `--endregion` blocks fold. *Didyma › Document Outline* shows the window's regions, modules and statements as a tree (`UPDATE dbo.Orders`, `SELECT … FROM dbo.Lines`) and a click goes there. |
+| **Assistant** | *Didyma › Assistant* docks a panel beside the editor. Hold `Ctrl+Alt+Space` and talk, or type; drag in or `Ctrl+V` a picture with it. "In AOA get today's FL legs out of IST that haven't departed" finds `AeroOpsArchive` and `ops.FlightLeg` by their initials and writes a three-part query into the active window as one undo step, with Undo and Run on it. Only read-only SQL runs, and only once you confirm; anything that changes data is written, never run. Voice and typing use your own Gemini API key. |
 
-Coming next: an AI assistant beside the editor that writes and refines queries with you.
+## Assistant
+
+*Didyma › Assistant* (or `Ctrl+Alt+Space`) docks a panel beside the editor: one conversation for
+voice, typed text and pasted pictures, using your own Gemini API key from
+[aistudio.google.com](https://aistudio.google.com).
+
+- **Talk or type**: press `Ctrl+Alt+Space` to start listening, press it again — or `Esc` in the
+  panel — to send; the mic button does the same. `Enter` sends a typed message, `Shift+Enter` starts
+  a new line, and `Ctrl+V` or dragging in a picture attaches it to the next message (copied text
+  still pastes as text) — a screenshot of a spreadsheet, an error dialog or a diagram all work.
+- **Finds things by shorthand**: the same matching Didyma's completion uses resolves "AOA" to
+  `AeroOpsArchive` and "FL" or "flight leg" to `ops.FlightLeg` before any SQL is written.
+- **Writes, and only runs what you confirm**: a request writes T-SQL into the active query window as
+  one undo step, with Undo and Run on it. Only a read-only statement can run, and only after you
+  confirm — *Settings › Assistant* offers ask every time (default), ask only on Production servers
+  (your environment rules), or never run, write only. Anything that changes data is written, never
+  run; you press F5.
+- **What it may see** (*Settings › Assistant*, default level 2):
+  1. **Names only** — database, schema, table and column names, types, descriptions, and the
+     editor's text.
+  2. **Names and small checks** — plus sampled distinct values for one column at a time, a run's row
+     count and columns, and Query Insights summaries; never result rows. Error text below level 3 has
+     its values masked (quoted strings, parenthesised lists and numbers become `…`).
+  3. **Results too** — plus the first rows of a run's results, with columns that look classified
+     replaced by `(classified)` on a best-effort basis.
+- **Your key, your model**: voice uses a Gemini Live model (default `gemini-3.8-live`), typing and
+  pictures a Gemini text model (default `gemini-3.8-flash`); both drop-downs in *Settings › Assistant*
+  list every model your key can use, so a new family appears without a Didyma update.
+- **What is sent to Google**: what you say, type and paste, and the SQL in the editor, go to Google's
+  Gemini API. On a free key Google may use them to improve its products and people may read them; on
+  a key from a billed project it does not.
 
 ## Install
 
@@ -137,11 +168,14 @@ Didyma talks only to the SQL Servers your query windows are connected to, with y
 and only reads catalog metadata (`sys.*` views, `sp_catalogs`, `sp_tables_ex`, `sp_columns_ex`) and,
 after a run, the window's own row in `sys.dm_exec_sessions` and its waits. *Analyze Plan* asks the server for a
 plan with `SET SHOWPLAN_XML ON`, which never runs the query. It writes only when you ask it to: *Send to
-#temp Table* creates a `#temp` table in the window's own session. Nothing leaves your machine. Locally it keeps:
+#temp Table* creates a `#temp` table in the window's own session. Nothing leaves your machine, except
+what you send to Gemini from the Assistant; see *Settings › Assistant*. Locally it keeps:
 
 | What | Where |
 |---|---|
 | Catalog cache (object and column names) | `%LOCALAPPDATA%\Didyma\catalog` — *Didyma › Reload Catalog* deletes it |
+| Gemini API key | `%APPDATA%\Didyma\assistant.key` (DPAPI-encrypted for your Windows user) |
+| What you say, type and paste to the Assistant, and the editor's SQL | Google's Gemini API, only while you use the Assistant — see "Assistant" above |
 | Query history (90 days by default) | `%APPDATA%\Didyma\history.tsv` |
 | Settings | `%APPDATA%\Didyma\settings.ini` |
 | Snippets | `%APPDATA%\Didyma\Snippets` |
