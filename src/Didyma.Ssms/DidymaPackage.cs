@@ -3,10 +3,12 @@ using System.ComponentModel.Design;
 using System.Runtime.InteropServices;
 using System.Threading;
 using EnvDTE;
+using Microsoft.VisualStudio.CommandBars;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Didyma.Ssms.Catalog;
 using Didyma.Ssms.History;
+using Didyma.Ssms.Options;
 using Task = System.Threading.Tasks.Task;
 
 namespace Didyma.Ssms;
@@ -18,7 +20,7 @@ namespace Didyma.Ssms;
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [InstalledProductRegistration(PackageIds.DisplayName, PackageIds.Description, BuildInfo.Version)]
 // Increase the version whenever the .vsct changes, or SSMS may keep the cached menus.
-[ProvideMenuResource("Menus.ctmenu", 17)]
+[ProvideMenuResource("Menus.ctmenu", 18)]
 // Lets SSMS find Didyma.Core.dll next to this assembly when MEF loads the completion parts.
 [ProvideBindingPath]
 // Loads in the background at startup so the history records from the first query on.
@@ -161,6 +163,8 @@ public sealed class DidymaPackage : AsyncPackage
                 new CommandID(PackageIds.CommandSet, PackageIds.AssistantTalkCommandId)));
         });
 
+        Register("Didyma toolbar", ShowToolbarOnce);
+
         Register("closed tab recorder", () =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -184,6 +188,26 @@ public sealed class DidymaPackage : AsyncPackage
             ThreadHelper.ThrowIfNotOnUIThread();
             if (GetGlobalService(typeof(DTE)) is DTE dte) Execution.RunWatcher.Start(dte);
         });
+    }
+
+    /// <summary>
+    /// Shows the Didyma toolbar on the first start, which VSCT cannot do; after that it stays as the user leaves it.
+    /// Tried again on the next start if SSMS has not built the toolbar yet.
+    /// </summary>
+    private static void ShowToolbarOnce()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (UserSettings.Current.ToolbarShown || GetGlobalService(typeof(DTE)) is not DTE dte) return;
+        // By type as well as name: the Didyma menu is a command bar of that name too.
+        foreach (CommandBar bar in (CommandBars)dte.CommandBars)
+        {
+            if (bar.Type != MsoBarType.msoBarTypeNormal || bar.Name != "Didyma") continue;
+            bar.Visible = true;
+            var settings = UserSettings.Current.Clone();
+            settings.ToolbarShown = true;
+            UserSettings.Save(settings);
+            return;
+        }
     }
 
     /// <summary>Each feature starts on its own, so one failure does not take the others down.</summary>

@@ -105,6 +105,9 @@ public sealed class DidymaSettings
     /// <summary>When the assistant may run a statement.</summary>
     public AssistantRunMode AssistantRunMode { get; set; } = AssistantRunMode.AskEveryTime;
 
+    /// <summary>The Didyma toolbar was shown on the first start; from then on it stays as the user leaves it.</summary>
+    public bool ToolbarShown { get; set; }
+
     public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock, AliasRules, QualifyOnlyAmbiguous);
     public TabOptions TabOptions => new(TabStar, TabInsert, TabSnippets, TabExec);
     /// <summary>The data level and run mode as the assistant's tools read them.</summary>
