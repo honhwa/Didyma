@@ -158,7 +158,8 @@ internal static class SettingsCatalog
                         (nameof(AssistantDataLevel.NamesAndChecks), "Names and small checks"),
                         (nameof(AssistantDataLevel.Results), "Results too"),
                     }),
-                new SettingItem("", "What you say, type and paste, and the SQL in the editor, go to Google's Gemini API. " +
+                new SettingItem("", "What is sent to Google",
+                    "What you say, type and paste, and the SQL in the editor, go to Google's Gemini API. " +
                     "On a free key Google may use them to improve its products and people may read them; on a key from a billed project it does not.",
                     Kind: SettingKind.Note),
             }),

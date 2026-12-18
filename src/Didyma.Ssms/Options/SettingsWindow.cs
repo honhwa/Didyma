@@ -509,6 +509,9 @@ internal sealed class SettingsWindow : Window
         {
             // Updates state in place rather than rebuilding the section: this can run from a control
             // losing focus to one of this row's own buttons, and rebuilding mid-click would drop that click.
+            // Guarded by dirty so a blur-triggered save and the explicit Save button's own click (the blur
+            // from clicking it runs first) do not both save the same value.
+            if (!dirty) return;
             var key = CurrentKey();
             if (key.Length == 0) return;
             try
@@ -528,8 +531,8 @@ internal sealed class SettingsWindow : Window
             EnsureModelsLoaded();
         }
 
-        passwordBox.LostKeyboardFocus += (_, _) => { if (dirty) Save(); };
-        textBox.LostKeyboardFocus += (_, _) => { if (dirty) Save(); };
+        passwordBox.LostKeyboardFocus += (_, _) => Save();
+        textBox.LostKeyboardFocus += (_, _) => Save();
 
         var show = SmallButton("Show");
         show.Click += (_, _) =>
@@ -553,7 +556,9 @@ internal sealed class SettingsWindow : Window
         var test = SmallButton("Test");
         test.Click += (_, _) =>
         {
+            // An empty box tests the already-stored key, so Test still works right after opening Settings.
             var key = CurrentKey();
+            if (key.Length == 0) key = AssistantKey.Load() ?? "";
             if (key.Length == 0)
             {
                 status.Text = "Enter a key first.";
@@ -574,10 +579,17 @@ internal sealed class SettingsWindow : Window
                 {
                     result = ex.Message;
                 }
+                catch (Exception ex)
+                {
+                    result = ex.Message;
+                }
+                finally
+                {
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    test.IsEnabled = true;
+                }
 
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 status.Text = result;
-                test.IsEnabled = true;
             });
         };
 
@@ -653,6 +665,7 @@ internal sealed class SettingsWindow : Window
         };
 
         var refresh = SmallButton("Refresh");
+        refresh.IsEnabled = !s_modelsLoading;
         refresh.Click += (_, _) =>
         {
             if (!AssistantKey.Exists)
@@ -662,7 +675,9 @@ internal sealed class SettingsWindow : Window
                 return;
             }
 
-            s_models = null;
+            // Same loading guard as EnsureModelsLoaded, and the cache is left alone until the new fetch
+            // succeeds, so a failed refresh still leaves the pickers showing the last good model list.
+            if (s_modelsLoading) return;
             FetchModels();
             RebuildCurrentView();
         };
@@ -680,13 +695,18 @@ internal sealed class SettingsWindow : Window
     }
 
     /// <summary>Starts fetching the model list when a key exists, none is cached yet and no fetch is already running.</summary>
-    private void EnsureModelsLoaded()
+    private static void EnsureModelsLoaded()
     {
         if (!AssistantKey.Exists || s_models is not null || s_modelsLoading) return;
         FetchModels();
     }
 
-    private void FetchModels()
+    /// <summary>
+    /// Fetches the model list in the background and re-renders whatever Settings window is open when it
+    /// finishes (static, not the instance that started the fetch: the window may have been closed and
+    /// reopened meanwhile, and a closed one is simply not redrawn).
+    /// </summary>
+    private static void FetchModels()
     {
         var key = AssistantKey.Load();
         if (key is null) return;
@@ -696,18 +716,23 @@ internal sealed class SettingsWindow : Window
         {
             try
             {
-                var models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                s_models = models;
+                s_models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
             }
             catch (GeminiException ex)
             {
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                 s_modelsError = ex.Message;
             }
+            catch (Exception ex)
+            {
+                s_modelsError = ex.Message;
+            }
+            finally
+            {
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                s_modelsLoading = false;
+            }
 
-            s_modelsLoading = false;
-            RebuildCurrentView();
+            s_open?.RebuildCurrentView();
         });
     }
 
