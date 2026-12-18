@@ -108,6 +108,8 @@ public class RunOutcomeTests
     [InlineData("Cancel", "Query was canceled by user.", false, null, "The run was cancelled")]
     [InlineData("Failure", "A transport-level error has occurred.", false, null, "A transport-level error has occurred.")]
     [InlineData("Failure", null, false, null, "The run failed")]
+    [InlineData("", "Msg -2, Level 11, State 0, Line 0\nExecution Timeout Expired.", false, -2, "Msg -2, Level 11, State 0, Line 0\nExecution Timeout Expired.")]
+    [InlineData("Timeout", null, false, null, "The run timed out")]
     [InlineData("", null, true, null, null)]
     public void From_ssms_reads_the_outcome_from_the_result_and_the_messages(string result, string? messages, bool succeeded, int? number, string? message)
     {

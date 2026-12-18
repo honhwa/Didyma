@@ -174,6 +174,18 @@ public class StatementSplitterTests
     }
 
     [Theory]
+    [InlineData("SELECT 1;\nSELECT * FROM ops.FlightLeg;\nSELECT * FROM ops.FlightLeg;", "SELECT * FROM ops.FlightLeg;", 10)]
+    [InlineData("IF @x = 1\nBEGIN\n    SELECT * FROM ops.FlightLeg\nEND", "SELECT * FROM ops.FlightLeg", 20)]
+    [InlineData("SELECT 1;\nSELECT * FROM ops.FlightLeg;\nSELECT 2", "SELECT * FROM ops.FlightLeg;\r\nSELECT 2", 10)]
+    public void Find_takes_the_first_place_nested_ones_included(string text, string sql, int start)
+    {
+        var span = StatementSplitter.Find(text, sql);
+
+        Assert.Equal(start, span?.Start);
+        Assert.Equal(sql.Replace("\r\n", "\n"), text.Substring(span!.Value.Start, span.Value.End - span.Value.Start));
+    }
+
+    [Theory]
     [InlineData("SELECT FlightLegId FROM ops.FlightLeg")]
     [InlineData("SELECT * FROM ops.FlightLeg WHERE Origin = 'IST'")]
     [InlineData("-- SELECT * FROM ops.FlightLeg")]

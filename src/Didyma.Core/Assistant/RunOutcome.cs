@@ -21,11 +21,12 @@ public sealed record RunOutcome(bool Succeeded, int? ErrorNumber, int? Severity,
     // IP address or a decimal number stays one token instead of scattering letters between masked digits.
     private static readonly Regex Word = new(@"[A-Za-z0-9_\-.:/]+");
     private static readonly string[] NumberKeywords = { "Msg", "Level", "State", "Line" };
-    private static readonly Regex ErrorHeader = new(@"^Msg (?<number>\d{1,9}), Level (?<level>\d{1,2}), State \d+");
+    // Client-side errors are negative: Msg -2 is Execution Timeout Expired.
+    private static readonly Regex ErrorHeader = new(@"^Msg (?<number>-?\d{1,9}), Level (?<level>\d{1,2}), State \d+");
 
     /// <summary>
     /// A run as SSMS reported it: <paramref name="result"/> is its ScriptExecutionResult as text (Success,
-    /// Failure, Cancel, Halted, several joined by commas, or "" when unknown) and <paramref name="messages"/>
+    /// Failure, Cancel, Timeout, Halted, several joined by commas, or "" when unknown) and <paramref name="messages"/>
     /// its Messages tab. Each "Msg N, Level L (above 10), …" header starts an error that runs to a blank
     /// line or the next header; the first gives the number and severity, all of them the message.
     /// </summary>
@@ -48,10 +49,11 @@ public sealed record RunOutcome(bool Succeeded, int? ErrorNumber, int? Severity,
 
         bool Has(string flag) => result.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0;
         var all = string.IsNullOrWhiteSpace(messages) ? null : messages!.Trim();
-        var succeeded = errors.Count == 0 && !Has("Failure") && !Has("Halted") && !Has("Cancel");
+        var succeeded = errors.Count == 0 && !Has("Failure") && !Has("Halted") && !Has("Cancel") && !Has("Timeout");
         var message = errors.Count > 0 ? string.Join("\n", errors)
             : succeeded ? null
             : Has("Cancel") ? "The run was cancelled"
+            : Has("Timeout") ? "The run timed out"
             : all ?? "The run failed";
         return new RunOutcome(succeeded, number, severity, message, resultSets, all);
     }

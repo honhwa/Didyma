@@ -277,8 +277,20 @@ public class AssistantToolboxTests
 
         var result = await box.InvokeAsync("sample_values", new JObject { ["table"] = "FlightLeg", ["column"] = "origin" }, default);
 
-        Assert.Equal(("AeroOps.ops.FlightLeg", "Origin"), host.Samples.Single());
+        Assert.Equal(("[AeroOps].[ops].[FlightLeg]", "Origin"), host.Samples.Single());
         Assert.Equal("IST", (string)result["values"]![0]!["value"]!);
+    }
+
+    [Fact]
+    public async Task Sample_values_cuts_long_values_at_two_hundred_characters()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        host.SampleResult = new[] { new SampleValue(new string('x', 300), 1), new SampleValue(null, 2) };
+
+        var result = await box.InvokeAsync("sample_values", new JObject { ["table"] = "ops.FlightLeg", ["column"] = "Status" }, default);
+
+        Assert.Equal(new string('x', 200) + "…", (string)result["values"]![0]!["value"]!);
+        Assert.Null((string?)result["values"]![1]!["value"]);
     }
 
     [Fact]
@@ -393,6 +405,19 @@ public class AssistantToolboxTests
         Assert.NotNull((await box.InvokeAsync("explain_last_run", new JObject(), default))["error"]);
         host.Insights = "0.2 s, 1,204 reads";
         Assert.Equal("0.2 s, 1,204 reads", (string)(await box.InvokeAsync("explain_last_run", new JObject(), default))["summary"]!);
+    }
+
+    [Theory]
+    [InlineData(AssistantDataLevel.NamesAndChecks, "Last run: 0.2 s · CPU 40 ms\n- Parameter sniffing: @Origin = '…'")]
+    [InlineData(AssistantDataLevel.Results, "Last run: 0.2 s · CPU 40 ms\n- Parameter sniffing: @Origin = 'IST' but ran with 'SAW'")]
+    public async Task Explain_last_run_masks_plan_findings_below_level_three(AssistantDataLevel level, string expected)
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, level);
+        host.Insights = "Last run: 0.2 s · CPU 40 ms\n- Parameter sniffing: @Origin = 'IST' but ran with 'SAW'";
+
+        var result = await box.InvokeAsync("explain_last_run", new JObject(), default);
+
+        Assert.Equal(expected, (string)result["summary"]!);
     }
 
     [Theory]

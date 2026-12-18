@@ -42,6 +42,8 @@ internal sealed class FakeHost : IAssistantHost
     /// <summary>Thrown by SampleValuesAsync when set, as a failing host call.</summary>
     public Exception? SampleError { get; set; }
 
+    public IReadOnlyList<SampleValue> SampleResult { get; set; } = new[] { new SampleValue("IST", 12), new SampleValue("ESB", 3) };
+
     public int? RowsAsked { get; private set; }
 
     public List<string> Runs { get; } = new();
@@ -72,7 +74,7 @@ internal sealed class FakeHost : IAssistantHost
     {
         Samples.Add((table, column));
         if (SampleError is not null) throw SampleError;
-        return Task.FromResult<IReadOnlyList<SampleValue>>(new[] { new SampleValue("IST", 12), new SampleValue("ESB", 3) });
+        return Task.FromResult(SampleResult);
     }
 
     public Task<string?> InsightsSummaryAsync(string windowId) => Task.FromResult(Insights);

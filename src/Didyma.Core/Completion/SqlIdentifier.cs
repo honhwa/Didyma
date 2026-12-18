@@ -29,6 +29,9 @@ public static class SqlIdentifier
         return IsRegular(name) && !SqlKeywords.IsKeyword(name) ? name : "[" + name.Replace("]", "]]") + "]";
     }
 
+    /// <summary>The name in brackets with any ] doubled, whatever it holds, so none of it is read as SQL; "" stays "" (a skipped part).</summary>
+    public static string Bracket(string name) => name.Length == 0 ? "" : "[" + name.Replace("]", "]]") + "]";
+
     /// <summary>
     /// The parts of a dotted name, split at the dots outside a part that starts with [ or ", with
     /// those brackets or quotes removed and their doubling undone; anything else, spaces too, is

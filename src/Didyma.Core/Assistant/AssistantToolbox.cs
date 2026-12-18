@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Didyma.Core.Catalog;
+using Didyma.Core.Completion;
 using Didyma.Core.Navigation;
 using Didyma.Core.Parsing;
 using Didyma.Core.Safety;
@@ -24,7 +25,7 @@ public sealed record AssistantAction(string Kind, string? Sql, string? Text);
 /// </summary>
 public sealed class AssistantToolbox
 {
-    private const int MaxEditorText = 20_000, MaxResultRows = 50;
+    private const int MaxEditorText = 20_000, MaxResultRows = 50, MaxSampleValue = 200;
     private const string NoWindow = "No query window is open", NotConnected = "The query window is not connected", Classified = "(classified)";
 
     private readonly IAssistantHost _host;
@@ -93,7 +94,7 @@ public sealed class AssistantToolbox
                 "write_sql" => await WriteSqlAsync(editor, args, options, ct).ConfigureAwait(false),
                 "run_pending" => await RunPendingAsync(editor, options.Data, ct).ConfigureAwait(false),
                 "sample_values" => await SampleValuesAsync(editor, args, ct).ConfigureAwait(false),
-                "explain_last_run" => await ExplainLastRunAsync(editor).ConfigureAwait(false),
+                "explain_last_run" => await ExplainLastRunAsync(editor, options.Data).ConfigureAwait(false),
                 "read_results" => await ReadResultsAsync(editor, args, ct).ConfigureAwait(false),
                 _ => Error("Unknown tool: " + name),
             };
@@ -239,17 +240,30 @@ public sealed class AssistantToolbox
             if (column is null) return Error($"{obj.Schema}.{obj.Name} has no column {columnName}; call describe_table");
             if (column.Classification is not null) return Error($"{obj.Schema}.{obj.Name}.{column.Name} is classified ({column.Classification.Summary}); its values may not be sampled");
 
-            var values = await _host.SampleValuesAsync(editor.WindowId, SchemaSearch.ThreePartName(catalog, obj), column.Name, ct).ConfigureAwait(false);
-            return new JObject { ["values"] = new JArray(values.Select(v => new JObject { ["value"] = v.Value, ["count"] = v.Count })) };
+            var quoted = string.Join(".", new[] { catalog.Name, obj.Schema, obj.Name }.Select(SqlIdentifier.Bracket));
+            var values = await _host.SampleValuesAsync(editor.WindowId, quoted, column.Name, ct).ConfigureAwait(false);
+            return new JObject
+            {
+                ["values"] = new JArray(values.Select(v => new JObject
+                {
+                    ["value"] = v.Value is { Length: > MaxSampleValue } text ? text.Substring(0, MaxSampleValue) + "…" : v.Value,
+                    ["count"] = v.Count,
+                })),
+            };
         }
 
         return Error(NoObject(table!));
     }
 
-    private async Task<JObject> ExplainLastRunAsync(EditorState editor)
+    private async Task<JObject> ExplainLastRunAsync(EditorState editor, AssistantDataLevel level)
     {
         var summary = await _host.InsightsSummaryAsync(editor.WindowId).ConfigureAwait(false);
-        return summary is null ? Error("There was no run in this query window to explain") : new JObject { ["summary"] = summary };
+        if (summary is null) return Error("There was no run in this query window to explain");
+
+        // Plan findings can quote parameter values and literals; the first line, the run's counters, holds none.
+        var lines = summary.Split('\n');
+        if (level != AssistantDataLevel.Results) summary = string.Join("\n", lines.Take(1).Concat(lines.Skip(1).Select(RunOutcome.Mask)));
+        return new JObject { ["summary"] = summary };
     }
 
     private async Task<JObject> ReadResultsAsync(EditorState editor, JObject args, CancellationToken ct)

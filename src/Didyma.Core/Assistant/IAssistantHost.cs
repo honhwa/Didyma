@@ -53,12 +53,16 @@ public interface IAssistantHost
     Task<IReadOnlyList<DatabaseCatalog>> CatalogsAsync(string windowId, CancellationToken ct);
 
     /// <summary>
-    /// Up to 20 distinct values of <paramref name="column"/> with their counts, from the first 5,000 rows of
-    /// <paramref name="table"/> (three-part name), on a separate connection, READ UNCOMMITTED, 5-second timeout.
+    /// Up to 20 distinct values of <paramref name="column"/> (its name as the catalog has it) with their counts, from the
+    /// first 5,000 rows of <paramref name="table"/> (a name of up to three parts, each in brackets with any ] doubled),
+    /// on a separate connection, READ UNCOMMITTED, 5-second timeout.
     /// </summary>
     Task<IReadOnlyList<SampleValue>> SampleValuesAsync(string windowId, string table, string column, CancellationToken ct);
 
-    /// <summary>The Query Insights summary of the window's last run; null when there was none.</summary>
+    /// <summary>
+    /// The Query Insights summary of the window's last run; null when there was none. Its first line, the run's
+    /// time and counters, holds no data values; the lines after it may quote parameter values and literals.
+    /// </summary>
     Task<string?> InsightsSummaryAsync(string windowId);
 
     /// <summary>The first <paramref name="maxRows"/> rows of the window's last run's first result set; null when there are none.</summary>
