@@ -160,6 +160,22 @@ public class AssistantToolboxTests
     }
 
     [Fact]
+    public async Task A_confirmation_of_another_statement_is_no_reply()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+
+        Assert.False(box.UserConfirmed("SELECT * FROM fleet.Aircraft"));
+        Assert.Contains("no reply", (string)(await box.InvokeAsync("run_pending", new JObject(), default))["error"]!);
+        Assert.False(box.UserConfirmed(null));
+        Assert.Contains("no reply", (string)(await box.InvokeAsync("run_pending", new JObject(), default))["error"]!);
+        Assert.Empty(host.Runs);
+
+        Assert.True(box.UserConfirmed("SELECT * FROM ops.FlightLeg"));
+        Assert.Equal("ran", (string)(await box.InvokeAsync("run_pending", new JObject { ["sql"] = "SELECT * FROM ops.FlightLeg" }, default))["run"]!);
+    }
+
+    [Fact]
     public async Task A_data_level_lowered_during_a_run_applies_to_its_outcome()
     {
         var host = new FakeHost();

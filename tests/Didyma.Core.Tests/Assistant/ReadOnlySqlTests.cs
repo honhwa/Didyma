@@ -18,6 +18,7 @@ public class ReadOnlySqlTests
     [InlineData("SELECT ':x' AS A")]
     [InlineData("SELECT 1 -- :r")]
     [InlineData("SELECT Origin FROM ops.FlightLeg ORDER BY Origin OFFSET 0 ROWS FETCH NEXT 10 ROWS ONLY")]
+    [InlineData("SELECT 1\nGO -- next\nSELECT 2")]
     public void Read_only(string sql) => Assert.True(ReadOnlySql.IsReadOnly(sql));
 
     [Theory]
@@ -51,5 +52,15 @@ public class ReadOnlySqlTests
     [InlineData("SELECT 1\nGO 5\nSELECT 2")]
     [InlineData("SELECT NEXT VALUE FOR ops.LegNumber")]
     [InlineData("SELECT FlightLegId, NEXT VALUE FOR ops.LegNumber AS N FROM ops.FlightLeg")]
+    [InlineData("SELECT 'a\nGO -- c\nDELETE FROM dbo.T --'")]
+    [InlineData("SELECT 'a\nGO /* c */\nDELETE FROM dbo.T --'")]
+    [InlineData("SELECT 'a\nGO--c\nDELETE FROM dbo.T --'")]
+    [InlineData("SELECT 1 /*\nGO -- c\nDELETE FROM dbo.T\n*/")]
+    [InlineData("SELECT 1\u2028:!! dir")]
+    [InlineData("SELECT 1\u2029:!! dir")]
+    [InlineData("SELECT 1\u0085:!! dir")]
+    [InlineData("SELECT 1\n\uFEFF:!! dir")]
+    [InlineData("SELECT 1\n\u200B:!! dir")]
+    [InlineData("SELECT 1\n \u200B\uFEFF :!! dir")]
     public void Not_read_only(string sql) => Assert.False(ReadOnlySql.IsReadOnly(sql));
 }

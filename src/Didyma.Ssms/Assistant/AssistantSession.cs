@@ -105,6 +105,8 @@ internal sealed class AssistantSession : IDisposable
     private AssistantToolbox _toolbox;
     private int _generation; // bumped by a new conversation: work posted for an older one is dropped
     private ConversationEntry? _voiceUser, _voiceAnswer, _typedAnswer;
+    private bool _heard; // the talk under way was transcribed into words
+    private bool _replyOnWords; // a talk stopped before its words were transcribed: they count as the reply when they come
     private TextChat? _text;
     private string? _textKey;
     private AssistantDataLevel _highest; // the highest data level the tools were read at since both models last started afresh; under _levelGate
@@ -120,7 +122,15 @@ internal sealed class AssistantSession : IDisposable
         {
             foreach (var entry in _entries) entry.SeenByLive = false; // a new session has heard none of the conversation
         };
-        _voice.Heard += text => _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
+        _voice.Heard += text =>
+        {
+            _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
+            if (string.IsNullOrWhiteSpace(text)) return;
+            _heard = true;
+            if (!_replyOnWords) return;
+            _replyOnWords = false; // the words of a talk already stopped came in: now it is a reply
+            _toolbox.UserTurn();
+        };
         _voice.Said += text =>
         {
             if (_voiceUser is not null) _voiceUser.Streaming = false; // the answer began: the user's words are all in
@@ -169,10 +179,15 @@ internal sealed class AssistantSession : IDisposable
             if (pictures is { Count: > 0 }) Add(new ConversationEntry(EntryKind.User, "", pictures));
             _voiceUser = Done(_voiceUser);
             _voiceAnswer = Done(_voiceAnswer);
+            _heard = _replyOnWords = false;
+        }
+        else if (_heard)
+        {
+            _toolbox.UserTurn(); // the user's words go now: a run proposed before them may run
         }
         else
         {
-            _toolbox.UserTurn(); // the user's words go now: a run proposed before them may run
+            _replyOnWords = true; // silence is no reply; words transcribed after the stop still are
         }
 
         _voice.Toggle();
@@ -225,7 +240,8 @@ internal sealed class AssistantSession : IDisposable
         {
             await Task.Run(() => chat.SendAsync(text, images, delta => _ui.Post(() =>
             {
-                if (generation == _generation) _typedAnswer = Append(_typedAnswer, delta, live: false);
+                // A cancelled answer (a new conversation, or the models started afresh) adds nothing more.
+                if (generation == _generation && !ct.IsCancellationRequested) _typedAnswer = Append(_typedAnswer, delta, live: false);
             }), ct));
         }
         catch (OperationCanceledException)
@@ -261,7 +277,7 @@ internal sealed class AssistantSession : IDisposable
     public void Run(ConversationEntry card)
     {
         if (card.Action?.Kind != "pending" || card.Running) return;
-        _toolbox.UserTurn();
+        _toolbox.UserConfirmed(card.Action.Sql); // a reply only while the card's statement is the one waiting; run_pending says why not
         card.Running = true;
         card.Detail = null;
         Updated(card);

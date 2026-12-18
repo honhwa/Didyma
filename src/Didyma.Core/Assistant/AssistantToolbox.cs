@@ -64,6 +64,20 @@ public sealed class AssistantToolbox
         lock (_gate) _userTurns++;
     }
 
+    /// <summary>
+    /// A pending card's Run: the click is the user's reply only when <paramref name="sql"/> is the statement
+    /// waiting, so confirming an older card never lets a newer statement run. True when it counted.
+    /// </summary>
+    public bool UserConfirmed(string? sql)
+    {
+        lock (_gate)
+        {
+            if (sql is null || _pending?.Sql != sql) return false;
+            _userTurns++;
+            return true;
+        }
+    }
+
     /// <summary>The user declined the pending run ("Not now"): it is dropped, and <see cref="ActionTaken"/> says so.</summary>
     public void CancelPending()
     {

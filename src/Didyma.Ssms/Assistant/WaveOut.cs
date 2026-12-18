@@ -95,7 +95,13 @@ internal sealed class WaveOut : IDisposable
         string? failure = null;
         lock (_gate)
         {
-            if (_disposed || _failed) return;
+            if (_disposed) return;
+            if (_failed)
+            {
+                WinMm.waveOutReset(_handle); // still silences the device; nothing is queued to take back
+                return;
+            }
+
             try
             {
                 WinMm.Check(WinMm.waveOutReset(_handle)); // marks every queued buffer done before it returns
@@ -165,14 +171,13 @@ internal sealed class WaveOut : IDisposable
         {
             // Last resort: an exception leaving this thread would end SSMS. The thread stops, and later audio is dropped.
             Log.Error("The speaker thread failed.", ex);
-            bool raise;
+            string? failure = null;
             lock (_gate)
             {
-                raise = !_disposed && !_failed;
-                _failed = true;
+                if (!_disposed && !_failed) failure = Fail(ex); // stops what is queued, too
             }
 
-            if (raise) RaiseFailed(ex.Message);
+            if (failure is not null) RaiseFailed(failure);
         }
     }
 

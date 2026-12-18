@@ -18,10 +18,12 @@ public static class ReadOnlySql
         "DECLARE", "WAITFOR", "BULK", "INTO",
     };
 
-    private static readonly char[] LineBreaks = { '\r', '\n' };
+    // Every character a line may end at, the Unicode ones too: the raw pass below errs towards more lines.
+    private static readonly char[] LineBreaks = { '\r', '\n', '\u0085', '\u2028', '\u2029' };
 
-    // A line SSMS's batch parser may take for a batch separator, whatever Didyma's tokenizer makes of it.
-    private static readonly Regex GoLine = new(@"^\s*GO(\s+\d+)?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // A line SSMS's batch parser may take for a batch separator, whatever Didyma's tokenizer makes of it. It fails
+    // closed: any line starting with the word GO counts, and only one the tokenizer also takes for a separator is let go.
+    private static readonly Regex GoLine = new(@"^\s*GO\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
     /// True when every statement in <paramref name="sql"/> starts with SELECT or WITH and contains
@@ -42,10 +44,10 @@ public static class ReadOnlySql
         {
             var end = sql.IndexOfAny(LineBreaks, start);
             if (end < 0) end = sql.Length;
-            var line = sql.Substring(start, end - start);
-            var command = line.TrimStart();
+            // A byte order mark or zero-width space is invisible: it must not hide a command after it.
+            var command = sql.Substring(start, end - start).Replace("\uFEFF", "").Replace("\u200B", "").TrimStart();
             if (command.StartsWith(":", StringComparison.Ordinal) || command.StartsWith("!!", StringComparison.Ordinal)) return false;
-            if (GoLine.IsMatch(line)) goLines.Add(start);
+            if (GoLine.IsMatch(command)) goLines.Add(start);
             start = end + 1;
         }
 
