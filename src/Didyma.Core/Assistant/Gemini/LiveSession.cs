@@ -74,13 +74,17 @@ public sealed class LiveSession : IDisposable
     /// <summary>Connects, sends the setup and waits until the server confirms it.</summary>
     /// <exception cref="TimeoutException">The setup was not confirmed within 15 seconds.</exception>
     /// <exception cref="WebSocketException">The connect failed, or Gemini closed the connection during setup. The message never holds the API key.</exception>
-    public async Task StartAsync(CancellationToken ct)
+    public Task StartAsync(CancellationToken ct) => StartAsync(null, ct);
+
+    /// <summary>Like <see cref="StartAsync(CancellationToken)"/>, resuming the earlier session that issued <paramref name="resumptionHandle"/> (null: a new one).</summary>
+    public async Task StartAsync(string? resumptionHandle, CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) throw new InvalidOperationException("The live session was already started.");
+        _handle = resumptionHandle; // also what a reconnect resumes until the server hands out a newer one
         await _sendLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await ConnectAsync(null, ct).ConfigureAwait(false);
+            await ConnectAsync(resumptionHandle, ct).ConfigureAwait(false);
             _open = true;
         }
         finally

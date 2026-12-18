@@ -150,7 +150,7 @@ internal sealed class CellViewerWindow : Window
   </Style>
 </ResourceDictionary>";
 
-    private static readonly Lazy<ResourceDictionary> Styles = new(() => (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(StylesXaml));
+    internal static readonly Lazy<ResourceDictionary> Styles = new(() => (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(StylesXaml));
 
     private readonly TextBox _text = new()
     {

@@ -32,6 +32,17 @@ public class LiveSessionTests
     }
 
     [Fact]
+    public async Task Start_with_a_resumption_handle_resumes_that_session()
+    {
+        var server = new Server();
+        using var session = server.Session();
+
+        await session.StartAsync("handle-0", CancellationToken.None).WaitAsync(Wait);
+
+        Assert.Equal("handle-0", (string?)JObject.Parse(server.Socket(0).Sent[0])["setup"]?["sessionResumption"]?["handle"]);
+    }
+
+    [Fact]
     public async Task Start_times_out_without_setupComplete()
     {
         var server = new Server(_ => new FakeWebSocket { AnswerSetup = false });

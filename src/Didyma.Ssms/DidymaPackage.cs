@@ -18,7 +18,7 @@ namespace Didyma.Ssms;
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [InstalledProductRegistration(PackageIds.DisplayName, PackageIds.Description, BuildInfo.Version)]
 // Increase the version whenever the .vsct changes, or SSMS may keep the cached menus.
-[ProvideMenuResource("Menus.ctmenu", 16)]
+[ProvideMenuResource("Menus.ctmenu", 17)]
 // Lets SSMS find Didyma.Core.dll next to this assembly when MEF loads the completion parts.
 [ProvideBindingPath]
 // Loads in the background at startup so the history records from the first query on.
@@ -26,6 +26,8 @@ namespace Didyma.Ssms;
 // Opens as a document tab of its own: a grid of runs wants the room.
 [ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.MDI)]
 [ProvideToolWindow(typeof(Navigation.OutlineWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
+// Docked beside the editor like the Document Outline.
+[ProvideToolWindow(typeof(Assistant.AssistantWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
 // A tab beside the Output window, under the query windows it describes.
 [ProvideToolWindow(typeof(Insights.InsightsWindow), Style = VsDockStyle.Tabbed, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
 // Tools > Options > Didyma > General; the page keeps its settings in its own file (see UserSettings).
@@ -149,6 +151,14 @@ public sealed class DidymaPackage : AsyncPackage
                 new CommandID(PackageIds.CommandSet, PackageIds.QueryInsightsCommandId)));
             commands.AddCommand(new MenuCommand((_, _) => Insights.AnalyzePlanCommand.Run(),
                 new CommandID(PackageIds.CommandSet, PackageIds.AnalyzePlanCommandId)));
+        });
+
+        Register("Assistant", () =>
+        {
+            commands.AddCommand(new MenuCommand((_, _) => Assistant.AssistantWindow.Show(this, talk: false),
+                new CommandID(PackageIds.CommandSet, PackageIds.AssistantCommandId)));
+            commands.AddCommand(new MenuCommand((_, _) => Assistant.AssistantWindow.Show(this, talk: true),
+                new CommandID(PackageIds.CommandSet, PackageIds.AssistantTalkCommandId)));
         });
 
         Register("closed tab recorder", () =>

@@ -83,6 +83,7 @@ Requirements: SQL Server Management Studio 22 on Windows (x64 or Arm64). SSMS 22
 | `Tab` after a snippet name | Expand the snippet |
 | `Ctrl+Shift+V` | The Pocket: clipboard, library, history |
 | `Ctrl+Alt+H` | Query history window |
+| `Ctrl+Alt+Space` | Talk to the assistant; press again (or `Esc` in its window) to send |
 | `Ctrl+K, Ctrl+D` | Format the document |
 | `Ctrl+F` on a results grid | Find in the results; `Enter` / `Shift+Enter` for the next / previous hit |
 | `Alt+Z` | Reopen the query window closed last (*Didyma › Recently Closed…* lists the last 20) |
