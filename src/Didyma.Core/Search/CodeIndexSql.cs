@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 
@@ -14,10 +15,12 @@ namespace Didyma.Core.Search;
 /// <remarks>
 /// <see cref="Modules"/> and <see cref="ModifyDates"/> return the same rows, keyed by object_id: one
 /// row per T-SQL module (view, procedure, function or DML trigger, from sys.sql_modules), database
-/// DDL trigger (sys.triggers, parent_class = 0), check constraint, default constraint and computed
-/// column. A computed column has no object_id of its own, so it uses a synthetic one: its parent
-/// table's object_id times 1000 plus its column_id.
-/// <see cref="Modules"/>'s columns, in order: object_id (int), schema (nvarchar), name (nvarchar),
+/// DDL trigger (sys.triggers, parent_class = 0 — a DDL trigger has no row of its own in sys.objects,
+/// only in sys.triggers and sys.sql_modules), check constraint, default constraint and computed
+/// column. object_id is a bigint throughout, since a computed column has no object_id of its own and
+/// uses a synthetic one (its parent table's object_id times 65536 plus its column_id) that plain int
+/// arithmetic could overflow on a long-lived database.
+/// <see cref="Modules"/>'s columns, in order: object_id (bigint), schema (nvarchar), name (nvarchar),
 /// kind (tinyint, a <see cref="CodeKind"/> ordinal), parent (nvarchar, null except for constraints and
 /// computed columns), modify_date (datetime2), definition (nvarchar(max), null when encrypted).
 /// <see cref="ModifyDates"/> has only object_id and modify_date, for a cheap refresh check.
@@ -48,13 +51,13 @@ ORDER BY j.name, s.step_id;";
     /// (comfortably under the IN-list limits of older servers), each a result set in the same column
     /// order as <see cref="Modules"/>. Just the isolation-level statement when <paramref name="ids"/> has no ids.
     /// </summary>
-    public static string ModulesById(IEnumerable<int> ids)
+    public static string ModulesById(IEnumerable<long> ids)
     {
         var sb = new StringBuilder(Isolation);
         foreach (var batch in Batch(ids.Distinct(), 500))
         {
             sb.Append("\nSELECT * FROM (\n").Append(ModulesBody(withDetail: true))
-              .Append("\n) AS objects WHERE object_id IN (").Append(string.Join(",", batch)).Append(");");
+              .Append("\n) AS objects WHERE object_id IN (").Append(string.Join(",", batch.Select(Inv))).Append(");");
         }
 
         return sb.ToString();
@@ -63,76 +66,83 @@ ORDER BY j.name, s.step_id;";
     private static string ModulesBody(bool withDetail)
     {
         var modules = withDetail
-            ? $@"SELECT o.object_id AS object_id, s.name AS [schema], o.name AS name,
+            ? $@"SELECT CAST(o.object_id AS bigint) AS object_id, s.name AS [schema], o.name AS name,
        CAST(CASE o.type
-           WHEN 'V' THEN {(int)CodeKind.View}
-           WHEN 'P' THEN {(int)CodeKind.Procedure}
-           WHEN 'FN' THEN {(int)CodeKind.Function}
-           WHEN 'IF' THEN {(int)CodeKind.Function}
-           WHEN 'TF' THEN {(int)CodeKind.Function}
-           WHEN 'TR' THEN {(int)CodeKind.Trigger}
+           WHEN 'V' THEN {Inv((int)CodeKind.View)}
+           WHEN 'P' THEN {Inv((int)CodeKind.Procedure)}
+           WHEN 'FN' THEN {Inv((int)CodeKind.Function)}
+           WHEN 'IF' THEN {Inv((int)CodeKind.Function)}
+           WHEN 'TF' THEN {Inv((int)CodeKind.Function)}
+           WHEN 'TR' THEN {Inv((int)CodeKind.Trigger)}
        END AS tinyint) AS kind,
        CAST(NULL AS nvarchar(258)) AS parent, o.modify_date AS modify_date, m.definition AS definition
 FROM sys.sql_modules AS m
 JOIN sys.objects AS o ON o.object_id = m.object_id
 JOIN sys.schemas AS s ON s.schema_id = o.schema_id
 WHERE o.type IN ('V','P','FN','IF','TF','TR') AND o.is_ms_shipped = 0"
-            : @"SELECT o.object_id AS object_id, o.modify_date AS modify_date
+            : @"SELECT CAST(o.object_id AS bigint) AS object_id, o.modify_date AS modify_date
 FROM sys.objects AS o
 WHERE o.type IN ('V','P','FN','IF','TF','TR') AND o.is_ms_shipped = 0";
 
         var ddlTriggers = withDetail
-            ? $@"SELECT t.object_id AS object_id, N'' AS [schema], t.name AS name, CAST({(int)CodeKind.Trigger} AS tinyint) AS kind,
+            ? $@"SELECT CAST(t.object_id AS bigint) AS object_id, N'' AS [schema], t.name AS name, CAST({Inv((int)CodeKind.Trigger)} AS tinyint) AS kind,
        CAST(NULL AS nvarchar(258)) AS parent, t.modify_date AS modify_date, m.definition AS definition
 FROM sys.triggers AS t
 JOIN sys.sql_modules AS m ON m.object_id = t.object_id
 WHERE t.parent_class = 0"
-            : @"SELECT t.object_id AS object_id, t.modify_date AS modify_date
+            : @"SELECT CAST(t.object_id AS bigint) AS object_id, t.modify_date AS modify_date
 FROM sys.triggers AS t
 WHERE t.parent_class = 0";
 
         var checkConstraints = withDetail
-            ? $@"SELECT cc.object_id AS object_id, s.name AS [schema], cc.name AS name, CAST({(int)CodeKind.CheckConstraint} AS tinyint) AS kind,
+            ? $@"SELECT CAST(cc.object_id AS bigint) AS object_id, s.name AS [schema], cc.name AS name, CAST({Inv((int)CodeKind.CheckConstraint)} AS tinyint) AS kind,
        tbl.name AS parent, cc.modify_date AS modify_date, cc.definition AS definition
 FROM sys.check_constraints AS cc
 JOIN sys.objects AS tbl ON tbl.object_id = cc.parent_object_id
 JOIN sys.schemas AS s ON s.schema_id = cc.schema_id"
-            : @"SELECT cc.object_id AS object_id, cc.modify_date AS modify_date
+            : @"SELECT CAST(cc.object_id AS bigint) AS object_id, cc.modify_date AS modify_date
 FROM sys.check_constraints AS cc";
 
         var defaultConstraints = withDetail
-            ? $@"SELECT dc.object_id AS object_id, s.name AS [schema], dc.name AS name, CAST({(int)CodeKind.DefaultConstraint} AS tinyint) AS kind,
+            ? $@"SELECT CAST(dc.object_id AS bigint) AS object_id, s.name AS [schema], dc.name AS name, CAST({Inv((int)CodeKind.DefaultConstraint)} AS tinyint) AS kind,
        tbl.name + N'.' + col.name AS parent, dc.modify_date AS modify_date, dc.definition AS definition
 FROM sys.default_constraints AS dc
 JOIN sys.objects AS tbl ON tbl.object_id = dc.parent_object_id
 JOIN sys.columns AS col ON col.object_id = dc.parent_object_id AND col.column_id = dc.parent_column_id
 JOIN sys.schemas AS s ON s.schema_id = dc.schema_id"
-            : @"SELECT dc.object_id AS object_id, dc.modify_date AS modify_date
+            : @"SELECT CAST(dc.object_id AS bigint) AS object_id, dc.modify_date AS modify_date
 FROM sys.default_constraints AS dc";
 
+        // A computed column has no object_id of its own: its parent table's object_id (cast to
+        // bigint first, so the multiplication cannot overflow int) times 65536 (column_id never
+        // reaches that; a table allows at most 30,000 columns) plus its column_id, uniquely.
         var computedColumns = withDetail
-            ? $@"SELECT tbl.object_id * 1000 + cc.column_id AS object_id, s.name AS [schema], cc.name AS name, CAST({(int)CodeKind.ComputedColumn} AS tinyint) AS kind,
+            ? $@"SELECT CAST(tbl.object_id AS bigint) * 65536 + cc.column_id AS object_id, s.name AS [schema], cc.name AS name, CAST({Inv((int)CodeKind.ComputedColumn)} AS tinyint) AS kind,
        tbl.name AS parent, tbl.modify_date AS modify_date, cc.definition AS definition
 FROM sys.computed_columns AS cc
 JOIN sys.objects AS tbl ON tbl.object_id = cc.object_id
 JOIN sys.schemas AS s ON s.schema_id = tbl.schema_id"
-            : @"SELECT tbl.object_id * 1000 + cc.column_id AS object_id, tbl.modify_date AS modify_date
+            : @"SELECT CAST(tbl.object_id AS bigint) * 65536 + cc.column_id AS object_id, tbl.modify_date AS modify_date
 FROM sys.computed_columns AS cc
 JOIN sys.objects AS tbl ON tbl.object_id = cc.object_id";
 
         return string.Join("\n\nUNION ALL\n\n", new[] { modules, ddlTriggers, checkConstraints, defaultConstraints, computedColumns });
     }
 
-    private static IEnumerable<List<int>> Batch(IEnumerable<int> ids, int size)
+    private static string Inv(int value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static string Inv(long value) => value.ToString(CultureInfo.InvariantCulture);
+
+    private static IEnumerable<List<long>> Batch(IEnumerable<long> ids, int size)
     {
-        var batch = new List<int>(size);
+        var batch = new List<long>(size);
         foreach (var id in ids)
         {
             batch.Add(id);
             if (batch.Count == size)
             {
                 yield return batch;
-                batch = new List<int>(size);
+                batch = new List<long>(size);
             }
         }
 

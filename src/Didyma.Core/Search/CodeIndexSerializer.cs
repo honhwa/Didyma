@@ -9,12 +9,16 @@ namespace Didyma.Core.Search;
 /// <summary>
 /// A compact, GZip-compressed binary form of a <see cref="CodeIndex"/> for the disk cache (code text
 /// compresses well). A file from an older or unrecognised format, or anything corrupt, reads as null
-/// and the database is simply indexed again.
+/// and the database is simply indexed again. Object counts and string lengths read from the file are
+/// capped, so a corrupt or hostile file cannot make <see cref="Read"/> allocate without bound.
 /// </summary>
 public static class CodeIndexSerializer
 {
     private const string Magic = "DIDYCODE";
-    public const int FormatVersion = 1;
+    public const int FormatVersion = 2;
+
+    private const int MaxObjectCount = 5_000_000;
+    private const int MaxStringBytes = 64 * 1024 * 1024;
 
     public static void Write(Stream stream, CodeIndex index)
     {
@@ -49,15 +53,17 @@ public static class CodeIndexSerializer
             if (magic.Length != Magic.Length || Encoding.ASCII.GetString(magic) != Magic) return null;
             if (r.ReadInt32() != FormatVersion) return null;
 
-            var database = r.ReadString();
+            var database = ReadBoundedString(r);
             var refreshedUtc = DateTime.FromBinary(r.ReadInt64());
-            var objects = new CodeObject[r.ReadInt32()];
+            var count = r.ReadInt32();
+            if (count < 0 || count > MaxObjectCount) return null;
+            var objects = new CodeObject[count];
             for (var i = 0; i < objects.Length; i++)
             {
-                var objectId = r.ReadInt32();
-                var db = r.ReadString();
-                var schema = r.ReadString();
-                var name = r.ReadString();
+                var objectId = r.ReadInt64();
+                var db = ReadBoundedString(r);
+                var schema = ReadBoundedString(r);
+                var name = ReadBoundedString(r);
                 var kind = (CodeKind)r.ReadByte();
                 var parent = ReadOptional(r);
                 var definition = ReadOptional(r);
@@ -79,7 +85,37 @@ public static class CodeIndexSerializer
         if (text is not null) w.Write(text);
     }
 
-    private static string? ReadOptional(BinaryReader r) => r.ReadBoolean() ? r.ReadString() : null;
+    private static string? ReadOptional(BinaryReader r) => r.ReadBoolean() ? ReadBoundedString(r) : null;
+
+    /// <summary>
+    /// Reads a string in the same length-prefixed form as <see cref="BinaryWriter.Write(string)"/>, but
+    /// rejects an implausible length up front instead of letting a corrupt file's length prefix drive
+    /// an unbounded allocation.
+    /// </summary>
+    private static string ReadBoundedString(BinaryReader r)
+    {
+        var length = Read7BitEncodedInt(r);
+        if (length < 0 || length > MaxStringBytes) throw new InvalidDataException("String length out of range.");
+        var bytes = r.ReadBytes(length);
+        if (bytes.Length != length) throw new EndOfStreamException();
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    private static int Read7BitEncodedInt(BinaryReader r)
+    {
+        var result = 0;
+        var shift = 0;
+        byte b;
+        do
+        {
+            if (shift >= 35) throw new InvalidDataException("Invalid 7-bit encoded length.");
+            b = r.ReadByte();
+            result |= (b & 0x7F) << shift;
+            shift += 7;
+        } while ((b & 0x80) != 0);
+
+        return result;
+    }
 
     /// <summary>A safe, case-insensitive file name for one server and database: hex SHA-256 of both.</summary>
     public static string FileNameFor(string serverKey, string database)

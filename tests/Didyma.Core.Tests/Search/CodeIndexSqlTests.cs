@@ -44,7 +44,7 @@ public class CodeIndexSqlTests
     [Fact]
     public void ModulesById_is_just_the_isolation_statement_for_no_ids()
     {
-        var sql = CodeIndexSql.ModulesById(Array.Empty<int>());
+        var sql = CodeIndexSql.ModulesById(Array.Empty<long>());
         Assert.DoesNotContain("SELECT", sql);
         Assert.Contains("READ UNCOMMITTED", sql);
     }
@@ -52,7 +52,7 @@ public class CodeIndexSqlTests
     [Fact]
     public void ModulesById_filters_by_id_and_batches_at_500()
     {
-        var sql = CodeIndexSql.ModulesById(Enumerable.Range(1, 1200));
+        var sql = CodeIndexSql.ModulesById(Enumerable.Range(1, 1200).Select(i => (long)i));
         Assert.Equal(3, Regex.Matches(sql, @"WHERE object_id IN \(").Count);
         Assert.Contains("1,2,3", sql);
     }
@@ -60,7 +60,14 @@ public class CodeIndexSqlTests
     [Fact]
     public void ModulesById_deduplicates_ids()
     {
-        var sql = CodeIndexSql.ModulesById(new[] { 1, 1, 1 });
+        var sql = CodeIndexSql.ModulesById(new long[] { 1, 1, 1 });
         Assert.Single(Regex.Matches(sql, @"WHERE object_id IN \("));
+    }
+
+    [Fact]
+    public void ModulesById_casts_object_id_to_bigint_so_the_computed_column_formula_cannot_overflow_int()
+    {
+        Assert.Contains("CAST(tbl.object_id AS bigint) * 65536", CodeIndexSql.Modules);
+        Assert.Contains("CAST(tbl.object_id AS bigint) * 65536", CodeIndexSql.ModifyDates);
     }
 }

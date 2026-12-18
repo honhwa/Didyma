@@ -8,11 +8,11 @@ namespace Didyma.Core.Search;
 public static class CodeIndexDiff
 {
     /// <summary>Changed: new or with a different modify_date than cached. Removed: cached but no longer present.</summary>
-    public static (IReadOnlyList<int> Changed, IReadOnlyList<int> Removed) Compare(CodeIndex cached, IReadOnlyList<(int Id, DateTime Modified)> current)
+    public static (IReadOnlyList<long> Changed, IReadOnlyList<long> Removed) Compare(CodeIndex cached, IReadOnlyList<(long Id, DateTime Modified)> current)
     {
         var cachedModified = cached.Objects.ToDictionary(o => o.ObjectId, o => o.Modified);
-        var currentIds = new HashSet<int>();
-        var changed = new List<int>();
+        var currentIds = new HashSet<long>();
+        var changed = new List<long>();
         foreach (var (id, modified) in current)
         {
             currentIds.Add(id);

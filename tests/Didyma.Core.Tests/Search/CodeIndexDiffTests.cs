@@ -18,7 +18,7 @@ public class CodeIndexDiffTests
             new CodeObject(3, "AeroOps", "crm", "GetPassengers", CodeKind.Procedure, null, "...", modified),
         }, modified, CodeIndexSerializer.FormatVersion);
 
-        var current = new (int Id, DateTime Modified)[]
+        var current = new (long Id, DateTime Modified)[]
         {
             (1, modified),                // unchanged
             (2, modified.AddMinutes(1)),  // changed modify_date
@@ -28,8 +28,8 @@ public class CodeIndexDiffTests
 
         var (changed, removed) = CodeIndexDiff.Compare(cached, current);
 
-        Assert.Equal(new[] { 2, 4 }, changed.OrderBy(id => id));
-        Assert.Equal(new[] { 3 }, removed);
+        Assert.Equal(new long[] { 2, 4 }, changed.OrderBy(id => id));
+        Assert.Equal(new long[] { 3 }, removed);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class CodeIndexDiffTests
             new CodeObject(1, "AeroOps", "ops", "GetFlightLegs", CodeKind.Procedure, null, "...", modified),
         }, modified, CodeIndexSerializer.FormatVersion);
 
-        var (changed, removed) = CodeIndexDiff.Compare(cached, new[] { (1, modified) });
+        var (changed, removed) = CodeIndexDiff.Compare(cached, new (long Id, DateTime Modified)[] { (1, modified) });
 
         Assert.Empty(changed);
         Assert.Empty(removed);

@@ -74,6 +74,40 @@ public class CodeIndexSerializerTests
     }
 
     [Fact]
+    public void An_implausible_object_count_reads_as_null()
+    {
+        using var raw = new MemoryStream();
+        using (var gzip = new GZipStream(raw, CompressionMode.Compress, leaveOpen: true))
+        using (var w = new BinaryWriter(gzip))
+        {
+            w.Write(Encoding.ASCII.GetBytes("DIDYCODE"));
+            w.Write(CodeIndexSerializer.FormatVersion);
+            w.Write("AeroOps");
+            w.Write(DateTime.UtcNow.ToBinary());
+            w.Write(int.MaxValue); // claims ~2.1 billion objects
+        }
+
+        raw.Position = 0;
+        Assert.Null(CodeIndexSerializer.Read(raw));
+    }
+
+    [Fact]
+    public void An_implausible_string_length_reads_as_null()
+    {
+        using var raw = new MemoryStream();
+        using (var gzip = new GZipStream(raw, CompressionMode.Compress, leaveOpen: true))
+        using (var w = new BinaryWriter(gzip))
+        {
+            w.Write(Encoding.ASCII.GetBytes("DIDYCODE"));
+            w.Write(CodeIndexSerializer.FormatVersion);
+            w.Write7BitEncodedInt(200_000_000); // claims a 200 MB database name, past the 64 MB cap; no bytes follow
+        }
+
+        raw.Position = 0;
+        Assert.Null(CodeIndexSerializer.Read(raw));
+    }
+
+    [Fact]
     public void File_names_are_safe_case_insensitive_and_distinct_per_database()
     {
         Assert.Equal(CodeIndexSerializer.FileNameFor(@"SRV\INST", "AeroOps"), CodeIndexSerializer.FileNameFor(@"srv\inst", "aeroops"));
