@@ -36,6 +36,9 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
     // Measured (658 px at 105 %) plus room for layout rounding at other scales: the brand, the search box, every section, About and the footer, without the navigation scrolling.
     private const double MinFitHeight = 668;
 
+    // The least a choice row leaves its label and note beside the segments, so neither becomes a tall narrow column.
+    private const double ChoiceLabelRoom = 380;
+
     private static SettingsWindow? s_open;
 
     // Fetched once per SSMS session and shared by the voice and text model pickers; cleared when the key changes.
@@ -350,6 +353,22 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
             control.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(control, 1);
             grid.Children.Add(control);
+            if (item.Kind == SettingKind.Choice)
+            {
+                // Choices that would squeeze the label into a narrow column go on their own line under it.
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                grid.SizeChanged += (_, e) =>
+                {
+                    if (!e.WidthChanged) return;
+                    control.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                    var below = grid.ActualWidth - control.DesiredSize.Width < ChoiceLabelRoom;
+                    Grid.SetColumn(control, below ? 0 : 1);
+                    Grid.SetRow(control, below ? 1 : 0);
+                    control.HorizontalAlignment = HorizontalAlignment.Left;
+                    control.Margin = below ? new Thickness(-6, 10, 0, 0) : new Thickness(0); // the segments' own 6 px lead
+                };
+            }
         }
 
         // A dependent setting sits indented under its parent with a rule beside it (not in search results).
