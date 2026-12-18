@@ -43,6 +43,7 @@ internal sealed record IndexState(IndexStatus Status, int Percent = 0, string? M
 internal static class CodeIndexStore
 {
     private static readonly ConcurrentDictionary<string, ServerIndex> Servers = new();
+    private static readonly CancellationTokenSource Closing = new();
 
     /// <summary>One GZip file per server, login and database (see <see cref="CodeIndexSerializer.FileNameFor"/>).</summary>
     public static readonly string CacheDir = Path.Combine(CatalogStore.CacheRoot, "code");
@@ -55,7 +56,20 @@ internal static class CodeIndexStore
     /// </summary>
     public static void IndexOnConnect(ConnectionSnapshot connection)
     {
-        if (UserSettings.Current.SqlSearchIndexOnConnect) For(connection).IndexOnConnect(connection.Database);
+        if (UserSettings.Current.SqlSearchIndexOnConnect) For(connection).IndexOnConnect(connection.Database, Closing.Token);
+    }
+
+    /// <summary>Stops indexing started on connect; called as the package is disposed, when SSMS closes.</summary>
+    public static void Stop()
+    {
+        try
+        {
+            Closing.Cancel();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("SQL Search indexing could not be stopped.", ex);
+        }
     }
 }
 
@@ -63,7 +77,8 @@ internal static class CodeIndexStore
 /// One server's code indexes. Each database is read first from its disk file (instant), then from
 /// the server: everything the first time, afterwards only what changed since (by modify_date), two
 /// databases at a time on connections of its own. "" stands for the server itself: its SQL Agent
-/// job steps, which <see cref="CodeSearch"/> takes as a server-level index.
+/// job steps, which <see cref="CodeSearch"/> takes as a server-level index. A failed read keeps what
+/// was cached and is tried again after 1, then 5, then 15 minutes; a denied one only when forced.
 /// </summary>
 internal sealed class ServerIndex
 {
@@ -73,14 +88,13 @@ internal sealed class ServerIndex
     private static readonly string[] SystemDatabases = { "master", "tempdb", "model", "msdb" };
     private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(60);
 
-    // Denied: on an object or column (229, 230), in the database (262, 297, 300), or the login cannot open it (916, 4060, 18456).
-    private static readonly HashSet<int> DeniedErrors = new() { 229, 230, 262, 297, 300, 916, 4060, 18456 };
-
     private readonly ConnectionSnapshot _connection;
     private readonly SemaphoreSlim _gate = new(2);
+    private readonly SemaphoreSlim _diskGate = new(2);
     private readonly ConcurrentDictionary<string, CodeIndex> _indexes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, IndexState> _states = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, DateTime> _refreshedUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _dueUtc = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, int> _failures = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Task> _running = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConditionalWeakTable<DatabaseCatalog, IReadOnlyList<CodeObject>> _names = new();
     private int _indexedOnConnect;
@@ -103,7 +117,11 @@ internal sealed class ServerIndex
     public IReadOnlyList<CodeObject> Jobs =>
         UserSettings.Current.SqlSearchIncludeJobs && Get(JobsKey) is { } jobs ? jobs.Objects : Array.Empty<CodeObject>();
 
-    /// <summary>The database's tables, views, routines and columns by name only, from the catalog; empty until it is read.</summary>
+    /// <summary>
+    /// The database's tables, views, routines and columns by name only, from the catalog; empty until
+    /// it is read. The first call for a catalog walks all its objects and columns, so call it off the
+    /// UI thread; the result is kept per catalog instance, until that database is read again.
+    /// </summary>
     public IReadOnlyList<CodeObject> NameOnly(string database) =>
         CatalogStore.For(_connection).GetDatabase(database) is { } catalog
             ? _names.GetValue(catalog, c => CodeIndexLoader.NameOnly(database, c))
@@ -111,9 +129,10 @@ internal sealed class ServerIndex
 
     /// <summary>
     /// Refreshes these databases (null: every one in <see cref="Databases"/>, and the job steps with
-    /// SqlSearchIncludeJobs on). Unless <paramref name="force"/>, one refreshed in the last 60 s is
-    /// left as it is. One already refreshing is waited for, not read twice. Failures and denials end
-    /// up in <see cref="State"/>; only cancellation throws.
+    /// SqlSearchIncludeJobs on). Unless <paramref name="force"/>, one refreshed in the last 60 s, one
+    /// whose last read failed and is not due again yet, and one denied this session are left as they
+    /// are. One already refreshing is waited for, not read twice. Failures and denials end up in
+    /// <see cref="State"/>; only cancellation throws.
     /// </summary>
     public Task RefreshAsync(IEnumerable<string>? databases, bool force, CancellationToken ct) => Task.Run(async () =>
     {
@@ -123,22 +142,26 @@ internal sealed class ServerIndex
     }, ct);
 
     /// <summary>Once per session: the window's database first, then the rest, after the catalog's own first reads.</summary>
-    public void IndexOnConnect(string? database)
+    public void IndexOnConnect(string? database, CancellationToken ct)
     {
         if (Interlocked.Exchange(ref _indexedOnConnect, 1) == 1) return;
         _ = Task.Run(async () =>
         {
             try
             {
-                await CatalogStore.For(_connection).WaitForPendingAsync(TimeSpan.FromSeconds(30), CancellationToken.None).ConfigureAwait(false);
-                if (database is not null && !IsSystem(database)) await RefreshAsync(new[] { database }, false, CancellationToken.None).ConfigureAwait(false);
-                await RefreshAsync(null, false, CancellationToken.None).ConfigureAwait(false);
+                await CatalogStore.For(_connection).WaitForPendingAsync(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
+                if (database is not null && !IsSystem(database)) await RefreshAsync(new[] { database }, false, ct).ConfigureAwait(false);
+                await RefreshAsync(null, false, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // SSMS is closing.
             }
             catch (Exception ex)
             {
                 Log.Error($"SQL Search could not index {_connection.ServerName}.", ex);
             }
-        });
+        }, ct);
     }
 
     private static bool IsSystem(string database) => SystemDatabases.Contains(database, StringComparer.OrdinalIgnoreCase);
@@ -159,7 +182,7 @@ internal sealed class ServerIndex
             {
                 if (!_running.TryGetValue(database, out task))
                 {
-                    if (!force && _refreshedUtc.TryGetValue(database, out var at) && DateTime.UtcNow - at < FreshFor) return;
+                    if (!force && (State(database).Status == IndexStatus.Denied || _dueUtc.TryGetValue(database, out var due) && DateTime.UtcNow < due)) return;
                     _running[database] = task = Task.Run(() => RunAsync(database, ct));
                 }
             }
@@ -181,21 +204,37 @@ internal sealed class ServerIndex
         try
         {
             var path = Path.Combine(CodeIndexStore.CacheDir, CodeIndexSerializer.FileNameFor(_connection.Key, database) + ".code");
-            if (!_indexes.ContainsKey(database) && ReadDisk(path) is { } cached)
+            if (!_indexes.ContainsKey(database))
             {
-                _indexes[database] = cached;
-                SetState(database, IndexState.ReadyFromCache, changed: true);
+                // Decompressing is CPU-bound: two files at a time, not one thread per database at once.
+                await _diskGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    if (ReadDisk(path) is { } cached)
+                    {
+                        _indexes[database] = cached;
+                        SetState(database, IndexState.ReadyFromCache, changed: true);
+                    }
+                }
+                finally
+                {
+                    _diskGate.Release();
+                }
             }
 
+            CodeIndex? toWrite;
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                await RefreshFromServerAsync(database, path, ct).ConfigureAwait(false);
+                toWrite = await RefreshFromServerAsync(database, path, ct).ConfigureAwait(false);
             }
             finally
             {
                 _gate.Release();
             }
+
+            // After the gate: the next database's server read need not wait for this file.
+            if (toWrite is not null) WriteDisk(path, toWrite);
         }
         finally
         {
@@ -203,32 +242,31 @@ internal sealed class ServerIndex
         }
     }
 
-    private async Task RefreshFromServerAsync(string database, string path, CancellationToken ct)
+    /// <summary>Reads what changed from the server and publishes it; returns the new index for the disk, or null when there is none.</summary>
+    private async Task<CodeIndex?> RefreshFromServerAsync(string database, string path, CancellationToken ct)
     {
         var before = State(database);
+        var jobs = database == JobsKey;
         try
         {
             var builder = new SqlConnectionStringBuilder(_connection.ConnectionString)
             {
-                InitialCatalog = database == JobsKey ? "msdb" : database,
+                InitialCatalog = jobs ? "msdb" : database,
                 ApplicationName = "Didyma SQL Search",
                 ConnectTimeout = 15,
             };
             using var connection = new SqlConnection(builder.ConnectionString);
             await connection.OpenAsync(ct).ConfigureAwait(false);
             var cached = Get(database);
-            var index = database == JobsKey
-                ? new CodeIndex(JobsKey, await CodeIndexLoader.ReadJobsAsync(connection, ct).ConfigureAwait(false), DateTime.UtcNow, CodeIndexSerializer.FormatVersion)
+            var index = jobs
+                ? await CodeIndexLoader.RefreshJobsAsync(connection, cached, ct).ConfigureAwait(false)
                 : await CodeIndexLoader.RefreshAsync(connection, database, cached, p => SetState(database, IndexState.Loading(p)), ct).ConfigureAwait(false);
             var changed = !ReferenceEquals(index, cached);
-            if (changed)
-            {
-                _indexes[database] = index;
-                WriteDisk(path, index);
-            }
-
-            _refreshedUtc[database] = DateTime.UtcNow;
+            if (changed) _indexes[database] = index;
+            _failures.TryRemove(database, out _);
+            _dueUtc[database] = DateTime.UtcNow + FreshFor;
             SetState(database, IndexState.Ready, changed);
+            return changed ? index : null;
         }
         catch (Exception) when (ct.IsCancellationRequested)
         {
@@ -236,20 +274,22 @@ internal sealed class ServerIndex
             SetState(database, before);
             throw new OperationCanceledException(ct);
         }
-        catch (SqlException ex) when (ex.Errors.Cast<SqlError>().Any(e => DeniedErrors.Contains(e.Number)))
+        catch (SqlException ex) when (CodeIndexErrors.IsDenied(ex.Errors.Cast<SqlError>().Select(e => e.Number), msdb: jobs))
         {
-            _refreshedUtc[database] = DateTime.UtcNow;
             _indexes.TryRemove(database, out _);
             DeleteDisk(path);
             SetState(database, IndexState.Denied, changed: true);
             Log.Info($"SQL Search: {Describe(database)} on {_connection.ServerName} is not readable for this login ({ex.Number}).");
+            return null;
         }
         catch (Exception ex)
         {
-            // Not retried for a minute either: a server that is down costs a 15 s timeout each time.
-            _refreshedUtc[database] = DateTime.UtcNow;
+            // What was cached stays, in memory and on disk; a server that is down costs a 15 s timeout per try.
+            var failures = _failures.AddOrUpdate(database, 1, (_, n) => n + 1);
+            _dueUtc[database] = DateTime.UtcNow + CodeIndexErrors.RetryAfter(failures);
             SetState(database, IndexState.Failed(ex.Message));
             Log.Info($"SQL Search could not index {Describe(database)} on {_connection.ServerName}: {ex.Message}");
+            return null;
         }
     }
 
@@ -307,6 +347,7 @@ internal sealed class ServerIndex
         catch (Exception ex)
         {
             Log.Info($"SQL Search could not cache {Describe(index.Database)}: {ex.Message}");
+            if (File.Exists(temp)) DeleteDisk(temp);
         }
     }
 

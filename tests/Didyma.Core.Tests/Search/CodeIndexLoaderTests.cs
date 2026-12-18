@@ -55,6 +55,33 @@ public class CodeIndexLoaderTests
     }
 
     [Fact]
+    public void Merge_returns_the_cached_index_itself_when_nothing_was_dropped_or_fetched()
+    {
+        var cached = new CodeIndex("AeroOps", new[] { new CodeObject(1, "AeroOps", "ops", "GetFlightLegs", CodeKind.Procedure, null, "SELECT 1", Modified) },
+            Modified, CodeIndexSerializer.FormatVersion);
+
+        // An id the diff saw but the module read never returns (say, a CLR trigger, or an object dropped in between).
+        Assert.Same(cached, CodeIndexLoader.Merge(cached, new long[] { 99 }, Array.Empty<CodeObject>(), Modified.AddHours(1)));
+    }
+
+    [Fact]
+    public void The_jobs_index_is_kept_while_no_step_is_added_removed_or_modified()
+    {
+        var job = Guid.NewGuid();
+        CodeObject Step(int id, DateTime modified) =>
+            new(CodeIndexLoader.JobStepId(job, id), "", "", "Step " + id, CodeKind.JobStep, "Nightly flight legs", "EXEC ops.ArchiveFlightLegs;", modified);
+
+        var first = CodeIndexLoader.JobsIndex(null, new[] { Step(1, Modified), Step(2, Modified) }, Modified);
+        Assert.Equal("", first.Database);
+        Assert.Equal(2, first.Objects.Count);
+
+        Assert.Same(first, CodeIndexLoader.JobsIndex(first, new[] { Step(2, Modified), Step(1, Modified) }, Modified.AddHours(1)));
+        Assert.NotSame(first, CodeIndexLoader.JobsIndex(first, new[] { Step(1, Modified), Step(2, Modified.AddMinutes(1)) }, Modified));
+        Assert.NotSame(first, CodeIndexLoader.JobsIndex(first, new[] { Step(1, Modified) }, Modified));
+        Assert.NotSame(first, CodeIndexLoader.JobsIndex(first, new[] { Step(1, Modified), Step(2, Modified), Step(3, Modified) }, Modified));
+    }
+
+    [Fact]
     public void A_job_step_id_is_stable_negative_and_differs_by_job_and_step()
     {
         var job = new Guid("6f9619ff-8b86-d011-b42d-00c04fc964ff");

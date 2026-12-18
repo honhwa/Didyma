@@ -41,6 +41,9 @@ public sealed class DidymaPackage : AsyncPackage
     {
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
 
+        // SQL Search indexing that started on connect stops when SSMS closes.
+        DisposalToken.Register(Search.CodeIndexStore.Stop);
+
         Register("results grid", () => ResultsGrid.ResultsGridIntegration.Start(this));
 
         // Before the history recorder: both listen to Query.Execute, and a cancelled run must not be recorded.

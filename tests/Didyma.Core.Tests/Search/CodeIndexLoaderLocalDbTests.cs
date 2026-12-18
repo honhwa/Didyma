@@ -70,8 +70,10 @@ public class CodeIndexLoaderLocalDbTests
             Assert.Empty(progress);
 
             // msdb's job tables exist even where SQL Agent does not run (LocalDB); the read must work there.
-            var jobs = await CodeIndexLoader.ReadJobsAsync(admin, CancellationToken.None);
-            Assert.All(jobs, j => Assert.Equal(CodeKind.JobStep, j.Kind));
+            var jobs = await CodeIndexLoader.RefreshJobsAsync(admin, null, CancellationToken.None);
+            Assert.Equal("", jobs.Database);
+            Assert.All(jobs.Objects, j => Assert.Equal(CodeKind.JobStep, j.Kind));
+            Assert.Same(jobs, await CodeIndexLoader.RefreshJobsAsync(admin, jobs, CancellationToken.None));
         }
         finally
         {

@@ -90,8 +90,11 @@ WHERE o.type IN ('V','P','FN','IF','TF','TR') AND o.is_ms_shipped = 0";
 FROM sys.triggers AS t
 JOIN sys.sql_modules AS m ON m.object_id = t.object_id
 WHERE t.parent_class = 0"
+            // Joined like Modules: a CLR DDL trigger (type TA) has no sql_modules row, and listed here
+            // alone it would look new on every refresh.
             : @"SELECT CAST(t.object_id AS bigint) AS object_id, t.modify_date AS modify_date
 FROM sys.triggers AS t
+JOIN sys.sql_modules AS m ON m.object_id = t.object_id
 WHERE t.parent_class = 0";
 
         var checkConstraints = withDetail

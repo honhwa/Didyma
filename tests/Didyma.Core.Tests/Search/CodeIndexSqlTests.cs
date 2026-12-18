@@ -33,6 +33,13 @@ public class CodeIndexSqlTests
     }
 
     [Fact]
+    public void ModifyDates_lists_only_ddl_triggers_with_t_sql_as_modules_does()
+    {
+        // A CLR DDL trigger (type TA) has no sys.sql_modules row: listed by ModifyDates alone, every refresh would see it as new.
+        Assert.Contains("sys.sql_modules", CodeIndexSql.ModifyDates);
+    }
+
+    [Fact]
     public void Jobs_reads_sysjobs_and_sysjobsteps()
     {
         var sql = CodeIndexSql.Jobs;

@@ -44,22 +44,41 @@ public static class CodeIndexLoader
 
     /// <summary>
     /// <paramref name="cached"/>'s objects without the ids in <paramref name="drop"/> (changed or gone),
-    /// plus <paramref name="fetched"/>, each replacing any cached object with its id.
+    /// plus <paramref name="fetched"/>, each replacing any cached object with its id. <paramref name="cached"/>
+    /// itself when that changes nothing: an id the diff saw but the read did not return, and that was not cached.
     /// </summary>
     public static CodeIndex Merge(CodeIndex cached, IEnumerable<long> drop, IReadOnlyList<CodeObject> fetched, DateTime refreshedUtc)
     {
         var dropped = new HashSet<long>(drop);
         dropped.UnionWith(fetched.Select(o => o.ObjectId));
         var objects = cached.Objects.Where(o => !dropped.Contains(o.ObjectId)).Concat(fetched).ToList();
-        return new CodeIndex(cached.Database, objects, refreshedUtc, CodeIndexSerializer.FormatVersion);
+        return fetched.Count == 0 && objects.Count == cached.Objects.Count
+            ? cached
+            : new CodeIndex(cached.Database, objects, refreshedUtc, CodeIndexSerializer.FormatVersion);
     }
 
-    /// <summary>Every SQL Agent job step on the server (<see cref="CodeIndexSql.Jobs"/>), through any connection that can read msdb.</summary>
-    public static async Task<IReadOnlyList<CodeObject>> ReadJobsAsync(DbConnection connection, CancellationToken ct)
+    /// <summary>
+    /// Every SQL Agent job step on the server (<see cref="CodeIndexSql.Jobs"/>), through any connection
+    /// that can read msdb, as a server-level index (database ""); <paramref name="cached"/> itself when
+    /// no step was added, removed or modified.
+    /// </summary>
+    public static async Task<CodeIndex> RefreshJobsAsync(DbConnection connection, CodeIndex? cached, CancellationToken ct)
     {
         using var command = Command(connection, CodeIndexSql.Jobs);
         using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        return await ReadJobStepsAsync(reader, ct).ConfigureAwait(false);
+        return JobsIndex(cached, await ReadJobStepsAsync(reader, ct).ConfigureAwait(false), DateTime.UtcNow);
+    }
+
+    /// <summary><paramref name="steps"/> as the server-level index, or <paramref name="cached"/> when it holds the same steps with the same modify dates.</summary>
+    internal static CodeIndex JobsIndex(CodeIndex? cached, IReadOnlyList<CodeObject> steps, DateTime refreshedUtc)
+    {
+        if (cached is not null)
+        {
+            var (changed, removed) = CodeIndexDiff.Compare(cached, steps.Select(s => (s.ObjectId, s.Modified)).ToList());
+            if (changed.Count == 0 && removed.Count == 0) return cached;
+        }
+
+        return new CodeIndex("", steps, refreshedUtc, CodeIndexSerializer.FormatVersion);
     }
 
     /// <summary>
