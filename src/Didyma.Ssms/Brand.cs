@@ -8,6 +8,9 @@ namespace Didyma.Ssms;
 /// <summary>The product's own colours and mark; everything else in the UI follows the SSMS theme.</summary>
 internal static class Brand
 {
+    public const string Author = "Umut Koçak";
+    public const string Repository = "https://github.com/umutkocak/Didyma";
+
     public static readonly Color Night = Color.FromRgb(0x1B, 0x14, 0x46);
     public static readonly Color Gold = Color.FromRgb(0xFF, 0xC2, 0x3D);
     public static readonly Color Accent = Color.FromRgb(0x8C, 0x7B, 0xFF);

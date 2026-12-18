@@ -40,4 +40,7 @@ internal static class Strings
     public const string TryAgain = "Try again";
     public const string OpenLogs = "Open logs";
     public const string Version = "version";
+    public const string Credit = "by Umut Koçak · ";
+    public const string RepositoryLink = "GitHub";
+    public const string Repository = "https://github.com/umutkocak/Didyma";
 }

@@ -434,11 +434,14 @@ internal sealed class SettingsWindow : Window
     private UIElement About()
     {
         var panel = new StackPanel();
+        panel.Children.Add(Paragraph($"Didyma {BuildInfo.Version}, developed by {Brand.Author}. Free and open source under the MIT license."));
         panel.Children.Add(Paragraph("Didyma reads only catalog metadata from the servers your query windows are connected to, with your own credentials. Nothing leaves your machine."));
         panel.Children.Add(Paragraph("Settings: " + UserSettings.FilePath));
         panel.Children.Add(Paragraph("Snippets: " + SnippetStore.Folder));
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 18, 0, 0) };
+        buttons.Children.Add(ActionButton("Open on GitHub", () => Process.Start(Brand.Repository)));
+        buttons.Children.Add(ActionButton("Release notes", () => Process.Start(Brand.Repository + "/releases")));
         buttons.Children.Add(ActionButton("Open snippets folder", () =>
         {
             SnippetStore.EnsureFolder();

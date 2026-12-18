@@ -27,6 +27,8 @@ public partial class MainWindow : Window
         Headline.Text = Strings.Tagline;
         Lead.Text = Strings.Lead;
         PerUser.Text = Strings.PerUser;
+        CreditText.Text = Strings.Credit;
+        RepositoryText.Text = Strings.RepositoryLink;
         WaitTitle.Text = Strings.WaitTitle;
         WaitText.Text = Strings.WaitText;
         LaunchButton.Content = Strings.Launch;
@@ -167,11 +169,24 @@ public partial class MainWindow : Window
 
     private void OnLogs(object sender, RoutedEventArgs e) => Setup.OpenLogFolder();
 
+    private void OnRepository(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            System.Diagnostics.Process.Start(Strings.Repository);
+        }
+        catch
+        {
+            // No browser registered: the link stays visible in the tooltip.
+        }
+    }
+
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
     private void OnDrag(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not Button) DragMove();
+        // A link's text is a TextElement: dragging from it would swallow its click.
+        if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not (Button or System.Windows.Documents.TextElement)) DragMove();
     }
 
     private void OnListOpened(object sender, EventArgs e) => Flare();

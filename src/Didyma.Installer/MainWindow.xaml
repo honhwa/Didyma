@@ -139,6 +139,9 @@
         <StackPanel VerticalAlignment="Bottom" Margin="36,0,24,34">
           <TextBlock Text="Didyma" Foreground="{StaticResource Ink}" FontSize="42" FontWeight="SemiBold" />
           <TextBlock x:Name="VersionText" Foreground="#7F78B8" FontSize="12" Margin="2,4,0,0" />
+          <TextBlock Foreground="#7F78B8" FontSize="12" Margin="2,2,0,0">
+            <Run x:Name="CreditText" /><Hyperlink Foreground="#B9AEFF" TextDecorations="None" Click="OnRepository" ToolTip="{x:Static local:Strings.Repository}"><Run x:Name="RepositoryText" /></Hyperlink>
+          </TextBlock>
         </StackPanel>
       </Grid>
 
