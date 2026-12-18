@@ -79,6 +79,7 @@ internal sealed class ServerCatalog : ICatalogSource
     private readonly ConcurrentDictionary<string, Task> _demandLoads = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentQueue<string> _prefetch = new();
     private int _prefetchWorkers;
+    private volatile bool _prefetchAll;
 
     public ServerCatalog(string server, string connectionString, string? homeDatabase, string cacheDir)
     {
@@ -149,11 +150,25 @@ internal sealed class ServerCatalog : ICatalogSource
         return _results.TryGetValue(key, out var value) ? (IReadOnlyList<IndexInfo>)value : NoIndexes;
     }
 
-    /// <summary>A list item knows its object, not its database: the database is the loaded one that holds this very object.</summary>
-    private string? DatabaseOf(DbObject o) => _results
+    /// <summary>The databases in memory now, read this session or from the disk cache; asks for none.</summary>
+    public IReadOnlyList<DatabaseCatalog> LoadedDatabases => _results
         .Where(r => r.Key.StartsWith("db:", StringComparison.Ordinal))
         .Select(r => (DatabaseCatalog)r.Value)
-        .FirstOrDefault(d => ReferenceEquals(d.Find(o.Schema, o.Name), o))?.Name;
+        .ToList();
+
+    /// <summary>A list item knows its object, not its database: the database is the loaded one that holds this very object.</summary>
+    private string? DatabaseOf(DbObject o) => LoadedDatabases.FirstOrDefault(d => ReferenceEquals(d.Find(o.Schema, o.Name), o))?.Name;
+
+    /// <summary>
+    /// Reads every database in the background, behind what completion asks for, even with the
+    /// Prefetch setting off: the assistant searches them all. Once the list is in, if it is not yet.
+    /// </summary>
+    public void PrefetchAll()
+    {
+        if (_prefetchAll) return;
+        _prefetchAll = true;
+        if (Databases is { } databases) QueuePrefetch(databases);
+    }
 
     /// <summary>Starts reading what a query window will ask for first, before anything is typed.</summary>
     public void Prewarm(string? database)
@@ -247,7 +262,7 @@ internal sealed class ServerCatalog : ICatalogSource
 
     private void QueuePrefetch(IReadOnlyList<string> databases)
     {
-        if (!Options.UserSettings.Current.PrefetchDatabases) return;
+        if (!_prefetchAll && !Options.UserSettings.Current.PrefetchDatabases) return;
         foreach (var name in databases) _prefetch.Enqueue(name);
         while (Interlocked.CompareExchange(ref _prefetchWorkers, 0, 0) < 2)
         {

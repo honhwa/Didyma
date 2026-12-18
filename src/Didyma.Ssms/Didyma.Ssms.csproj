@@ -32,6 +32,10 @@
   <ItemGroup>
     <Reference Include="System.ComponentModel.Composition" />
     <Reference Include="System.Design" />
+    <!-- ProtectedData (DPAPI) for the assistant's API key. -->
+    <Reference Include="System.Security" />
+    <!-- The assistant's HttpClient, through the system proxy; part of .NET Framework, nothing ships. -->
+    <Reference Include="System.Net.Http" />
     <!-- The results grid is WinForms; the bar under it is WPF in an ElementHost. -->
     <Reference Include="System.Windows.Forms" />
     <Reference Include="WindowsFormsIntegration" />

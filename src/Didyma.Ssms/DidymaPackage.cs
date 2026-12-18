@@ -3,10 +3,12 @@ using System.ComponentModel.Design;
 using System.Runtime.InteropServices;
 using System.Threading;
 using EnvDTE;
+using Microsoft.VisualStudio.CommandBars;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Didyma.Ssms.Catalog;
 using Didyma.Ssms.History;
+using Didyma.Ssms.Options;
 using Task = System.Threading.Tasks.Task;
 
 namespace Didyma.Ssms;
@@ -18,7 +20,7 @@ namespace Didyma.Ssms;
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [InstalledProductRegistration(PackageIds.DisplayName, PackageIds.Description, BuildInfo.Version)]
 // Increase the version whenever the .vsct changes, or SSMS may keep the cached menus.
-[ProvideMenuResource("Menus.ctmenu", 16)]
+[ProvideMenuResource("Menus.ctmenu", 18)]
 // Lets SSMS find Didyma.Core.dll next to this assembly when MEF loads the completion parts.
 [ProvideBindingPath]
 // Loads in the background at startup so the history records from the first query on.
@@ -26,6 +28,8 @@ namespace Didyma.Ssms;
 // Opens as a document tab of its own: a grid of runs wants the room.
 [ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.MDI)]
 [ProvideToolWindow(typeof(Navigation.OutlineWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
+// A tall chat panel right of the query windows, the whole height of the editor area.
+[ProvideToolWindow(typeof(Assistant.AssistantWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = Microsoft.VisualStudio.VSConstants.WellKnownWindowReferences.DocumentWell, DockedWidth = 420)]
 // A tab beside the Output window, under the query windows it describes.
 [ProvideToolWindow(typeof(Insights.InsightsWindow), Style = VsDockStyle.Tabbed, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
 // Tools > Options > Didyma > General; the page keeps its settings in its own file (see UserSettings).
@@ -151,6 +155,16 @@ public sealed class DidymaPackage : AsyncPackage
                 new CommandID(PackageIds.CommandSet, PackageIds.AnalyzePlanCommandId)));
         });
 
+        Register("Assistant", () =>
+        {
+            commands.AddCommand(new MenuCommand((_, _) => Assistant.AssistantWindow.Show(this, talk: false),
+                new CommandID(PackageIds.CommandSet, PackageIds.AssistantCommandId)));
+            commands.AddCommand(new MenuCommand((_, _) => Assistant.AssistantWindow.Show(this, talk: true),
+                new CommandID(PackageIds.CommandSet, PackageIds.AssistantTalkCommandId)));
+        });
+
+        Register("Didyma toolbar", ShowToolbarOnce);
+
         Register("closed tab recorder", () =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -174,6 +188,54 @@ public sealed class DidymaPackage : AsyncPackage
             ThreadHelper.ThrowIfNotOnUIThread();
             if (GetGlobalService(typeof(DTE)) is DTE dte) Execution.RunWatcher.Start(dte);
         });
+    }
+
+    /// <summary>
+    /// Shows the Didyma toolbar on the first start, which VSCT cannot do; after that it stays as the user leaves it.
+    /// SSMS restores its saved toolbar layout while it starts, which hid a bar shown during load, so the bar is shown
+    /// once the shell is up and idle, and again 5 seconds later if the layout hid it meanwhile. Tried again on the
+    /// next start if SSMS has not built the toolbar yet.
+    /// </summary>
+    private void ShowToolbarOnce()
+    {
+        if (UserSettings.Current.ToolbarShown) return;
+        KnownUIContexts.ShellInitializedContext.WhenActivated(() => _ = JoinableTaskFactory.StartOnIdle(async () =>
+        {
+            try
+            {
+                if (!ShowToolbar()) return;
+                await Task.Delay(TimeSpan.FromSeconds(5), DisposalToken);
+                await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                if (!ShowToolbar()) return;
+                var settings = UserSettings.Current.Clone();
+                settings.ToolbarShown = true;
+                UserSettings.Save(settings);
+            }
+            catch (OperationCanceledException)
+            {
+                // SSMS is closing.
+            }
+            catch (Exception ex)
+            {
+                Log.Error("The Didyma toolbar could not be shown.", ex);
+            }
+        }));
+    }
+
+    /// <summary>Makes the Didyma toolbar visible; false when SSMS has not built it.</summary>
+    private static bool ShowToolbar()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (GetGlobalService(typeof(DTE)) is not DTE dte) return false;
+        // By type as well as name: the Didyma menu is a command bar of that name too.
+        foreach (CommandBar bar in (CommandBars)dte.CommandBars)
+        {
+            if (bar.Type != MsoBarType.msoBarTypeNormal || bar.Name != "Didyma") continue;
+            if (!bar.Visible) bar.Visible = true;
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Each feature starts on its own, so one failure does not take the others down.</summary>

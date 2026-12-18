@@ -28,6 +28,7 @@ internal sealed class RenamePrompt : Window
     {
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
+        Brand.Apply(this);
         ShowInTaskbar = false;
         SizeToContent = SizeToContent.WidthAndHeight;
         Title = PackageIds.DisplayName + " " + title;

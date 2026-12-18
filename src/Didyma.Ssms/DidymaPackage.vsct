@@ -2,6 +2,7 @@
 <CommandTable xmlns="http://schemas.microsoft.com/VisualStudio/2005-10-18/CommandTable" xmlns:xs="http://www.w3.org/2001/XMLSchema">
   <Extern href="stdidcmd.h" />
   <Extern href="vsshlids.h" />
+  <Include href="KnownImageIds.vsct" />
 
   <Commands package="guidDidymaPackage">
     <Menus>
@@ -31,6 +32,14 @@
         <Parent guid="guidDidymaCommandSet" id="GridDidymaMenuGroup" />
         <Strings>
           <ButtonText>Script to New Window</ButtonText>
+        </Strings>
+      </Menu>
+      <!-- View > Toolbars > Didyma; the package shows it once, on the first start (DidymaPackage). -->
+      <Menu guid="guidDidymaCommandSet" id="DidymaToolbar" type="Toolbar">
+        <CommandFlag>DefaultDocked</CommandFlag>
+        <Strings>
+          <ButtonText>Didyma</ButtonText>
+          <CommandName>Didyma</CommandName>
         </Strings>
       </Menu>
     </Menus>
@@ -75,11 +84,26 @@
       <Group guid="guidDidymaCommandSet" id="DidymaInsightsGroup" priority="0x0160">
         <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
       </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaAssistantGroup" priority="0x0165">
+        <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
+      </Group>
+      <!-- The Didyma toolbar: the windows, then SQL Search (still empty), then Settings, with separators between. -->
+      <Group guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" priority="0x0100">
+        <Parent guid="guidDidymaCommandSet" id="DidymaToolbar" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaToolbarSearchGroup" priority="0x0200">
+        <Parent guid="guidDidymaCommandSet" id="DidymaToolbar" />
+      </Group>
+      <Group guid="guidDidymaCommandSet" id="DidymaToolbarSetupGroup" priority="0x0300">
+        <Parent guid="guidDidymaCommandSet" id="DidymaToolbar" />
+      </Group>
     </Groups>
 
     <Buttons>
       <Button guid="guidDidymaCommandSet" id="PocketCommand" priority="0x0150" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Icon guid="ImageCatalogGuid" id="Paste" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
         <Strings>
           <ButtonText>Pocket: Clipboard, Library, History</ButtonText>
         </Strings>
@@ -128,6 +152,9 @@
       </Button>
       <Button guid="guidDidymaCommandSet" id="QueryHistoryCommand" priority="0x0200" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Icon guid="ImageCatalogGuid" id="History" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>IconAndText</CommandFlag>
         <Strings>
           <ButtonText>Query History</ButtonText>
         </Strings>
@@ -146,6 +173,8 @@
       </Button>
       <Button guid="guidDidymaCommandSet" id="OptionsCommand" priority="0x0300" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaSetupGroup" />
+        <Icon guid="ImageCatalogGuid" id="Settings" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
         <Strings>
           <ButtonText>Settings...</ButtonText>
         </Strings>
@@ -353,6 +382,8 @@
       </Button>
       <Button guid="guidDidymaCommandSet" id="QueryInsightsCommand" priority="0x0100" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaInsightsGroup" />
+        <Icon guid="ImageCatalogGuid" id="GaugeRound" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
         <Strings>
           <ButtonText>Query Insights</ButtonText>
         </Strings>
@@ -362,6 +393,22 @@
         <Parent guid="guidDidymaCommandSet" id="DidymaInsightsGroup" />
         <Strings>
           <ButtonText>Analyze Plan</ButtonText>
+        </Strings>
+      </Button>
+      <Button guid="guidDidymaCommandSet" id="AssistantCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaAssistantGroup" />
+        <Icon guid="ImageCatalogGuid" id="MessageBubble" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>IconAndText</CommandFlag>
+        <Strings>
+          <ButtonText>Assistant</ButtonText>
+        </Strings>
+      </Button>
+      <!-- Press to talk, press again to send; opens the Assistant window without taking focus from the editor. -->
+      <Button guid="guidDidymaCommandSet" id="AssistantTalkCommand" priority="0x0200" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaAssistantGroup" />
+        <Strings>
+          <ButtonText>Talk to Assistant</ButtonText>
         </Strings>
       </Button>
       <!-- No key bindings of their own, rarely used; Tools > Options > Environment > Keyboard can add one. -->
@@ -385,6 +432,21 @@
     <CommandPlacement guid="guidStd2K" id="cmdFormatDocument" priority="0x0100">
       <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
     </CommandPlacement>
+    <CommandPlacement guid="guidDidymaCommandSet" id="AssistantCommand" priority="0x0100">
+      <Parent guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" />
+    </CommandPlacement>
+    <CommandPlacement guid="guidDidymaCommandSet" id="QueryHistoryCommand" priority="0x0200">
+      <Parent guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" />
+    </CommandPlacement>
+    <CommandPlacement guid="guidDidymaCommandSet" id="PocketCommand" priority="0x0300">
+      <Parent guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" />
+    </CommandPlacement>
+    <CommandPlacement guid="guidDidymaCommandSet" id="QueryInsightsCommand" priority="0x0400">
+      <Parent guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" />
+    </CommandPlacement>
+    <CommandPlacement guid="guidDidymaCommandSet" id="OptionsCommand" priority="0x0100">
+      <Parent guid="guidDidymaCommandSet" id="DidymaToolbarSetupGroup" />
+    </CommandPlacement>
   </CommandPlacements>
 
   <KeyBindings>
@@ -405,6 +467,10 @@
     <!-- F12 in the SQL query editor; another add-in bound there in the same scope may still win. -->
     <KeyBinding guid="guidDidymaCommandSet" id="GoToDefinitionCommand" editor="guidSqlQueryEditor" key1="VK_F12" />
     <KeyBinding guid="guidDidymaCommandSet" id="JumpToMatchingKeywordCommand" editor="guidVSStd97" key1="VK_F12" mod1="Shift" />
+    <!-- Global for the Assistant window and the rest of SSMS; the query editor scope outranks the Text Editor's
+         Edit.ToggleCompletionMode on the same keys. -->
+    <KeyBinding guid="guidDidymaCommandSet" id="AssistantTalkCommand" editor="guidVSStd97" key1="VK_SPACE" mod1="Control Alt" />
+    <KeyBinding guid="guidDidymaCommandSet" id="AssistantTalkCommand" editor="guidSqlQueryEditor" key1="VK_SPACE" mod1="Control Alt" />
   </KeyBindings>
 
   <Symbols>
@@ -427,6 +493,9 @@
       <IDSymbol name="QueryInsightsCommand" value="0x010B" />
       <IDSymbol name="AnalyzePlanCommand" value="0x010C" />
       <IDSymbol name="DidymaInsightsGroup" value="0x01F0" />
+      <IDSymbol name="AssistantCommand" value="0x010D" />
+      <IDSymbol name="AssistantTalkCommand" value="0x010E" />
+      <IDSymbol name="DidymaAssistantGroup" value="0x01E0" />
       <IDSymbol name="GridDidymaGroup" value="0x1100" />
       <IDSymbol name="GridDidymaMenu" value="0x1110" />
       <IDSymbol name="GridDidymaMenuGroup" value="0x1120" />
@@ -475,6 +544,11 @@
       <IDSymbol name="RestoreLastSessionCommand" value="0x0500" />
       <IDSymbol name="CloseUnmodifiedCommand" value="0x0501" />
       <IDSymbol name="DidymaSessionGroup" value="0x05F0" />
+      <IDSymbol name="DidymaToolbar" value="0x1200" />
+      <IDSymbol name="DidymaToolbarWindowsGroup" value="0x1210" />
+      <!-- For SQL Search's button, when it comes. -->
+      <IDSymbol name="DidymaToolbarSearchGroup" value="0x1220" />
+      <IDSymbol name="DidymaToolbarSetupGroup" value="0x1230" />
     </GuidSymbol>
     <!-- SSMS's SQL Query Editor (SQLEditors.pkgdef, Editors\{B5A506EB-…}): the key binding scope of query windows. -->
     <GuidSymbol name="guidSqlQueryEditor" value="{B5A506EB-11BE-4782-9A18-21265C2CA0B4}" />

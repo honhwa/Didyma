@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Didyma.Core.Assistant;
 using Didyma.Core.Settings;
 
 namespace Didyma.Ssms.Options;
@@ -13,6 +14,15 @@ internal enum SettingKind
 
     /// <summary>A line of text, shown full width under the label.</summary>
     Text,
+
+    /// <summary>The Gemini API key: a password box with Show, Test and Remove.</summary>
+    ApiKey,
+
+    /// <summary>An editable model picker, filled from the key's own model list.</summary>
+    Model,
+
+    /// <summary>Informational text with no control.</summary>
+    Note,
 }
 
 /// <summary>
@@ -119,6 +129,39 @@ internal static class SettingsCatalog
                     "The difference of the window's session before and after the run. Read on a short connection of Didyma's own with VIEW SERVER STATE; without it on the window's own connection between runs, so a window's first run shows only its time."),
                 new SettingItem(nameof(DidymaSettings.InsightsStatusBar), "Show it in the status bar after each run",
                     "Didyma: 2.1 s · CPU 840 ms · 45,210 reads (353 MB) · waits PAGEIOLATCH_SH 820 ms", nameof(DidymaSettings.InsightsRunCost)),
+            }),
+        new SettingSection("Assistant", "Talk or type to write queries: Didyma › Assistant.",
+            "M2.5 3.5h9v6h-5.5l-2 2.2v-2.2h-1.5z M4.7 5.6h4.6 M4.7 7.3h3", new[]
+            {
+                new SettingItem("", "Gemini API key",
+                    "Stored encrypted for your Windows user in %APPDATA%\\Didyma\\assistant.key. Get one at aistudio.google.com.",
+                    Kind: SettingKind.ApiKey),
+                new SettingItem(nameof(DidymaSettings.AssistantVoiceModel), "Voice model", null, Kind: SettingKind.Model),
+                new SettingItem(nameof(DidymaSettings.AssistantTextModel), "Text model", null, Kind: SettingKind.Model),
+                new SettingItem(nameof(DidymaSettings.AssistantVoice), "Voice", "Empty uses the model's default voice.", Kind: SettingKind.Text),
+                new SettingItem(nameof(DidymaSettings.AssistantSpeak), "Speak answers"),
+                new SettingItem(nameof(DidymaSettings.AssistantRunMode), "Before running a query", null, Kind: SettingKind.Choice,
+                    Choices: new[]
+                    {
+                        (nameof(AssistantRunMode.AskEveryTime), "Ask me every time"),
+                        (nameof(AssistantRunMode.AskOnProduction), "Ask only on Production servers"),
+                        (nameof(AssistantRunMode.WriteOnly), "Never run; only write"),
+                    }),
+                new SettingItem(nameof(DidymaSettings.AssistantData), "What the assistant may see",
+                    "Names only: database, schema, table and column names, types, descriptions, and the editor's text. " +
+                    "Names and small checks: plus sampled distinct values for one column at a time, a run's row count and columns, and Query Insights summaries — never result rows. " +
+                    "Results too: plus the first rows of results, with classified columns masked.",
+                    Kind: SettingKind.Choice,
+                    Choices: new[]
+                    {
+                        (nameof(AssistantDataLevel.NamesOnly), "Names only"),
+                        (nameof(AssistantDataLevel.NamesAndChecks), "Names and small checks"),
+                        (nameof(AssistantDataLevel.Results), "Results too"),
+                    }),
+                new SettingItem("", "What is sent to Google",
+                    "What you say, type and paste, and the SQL in the editor, go to Google's Gemini API. " +
+                    "On a free key Google may use them to improve its products and people may read them; on a key from a billed project it does not.",
+                    Kind: SettingKind.Note),
             }),
         new SettingSection("Results grid", "The bar of totals under each grid.",
             "M2.5 3.5h11v9h-11z M2.5 7h11 M6.5 3.5v9", new[]

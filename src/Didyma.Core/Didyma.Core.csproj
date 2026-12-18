@@ -7,4 +7,8 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Didyma.Core.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- SSMS ships 13.0.4 in PrivateAssemblies; Didyma.Ssms must not pack this into the VSIX. -->
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
 </Project>

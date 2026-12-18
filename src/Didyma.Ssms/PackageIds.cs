@@ -28,6 +28,9 @@ internal static class PackageIds
     /// <summary>Didyma > Query Insights and Analyze Plan.</summary>
     public const int QueryInsightsCommandId = 0x010B;
     public const int AnalyzePlanCommandId = 0x010C;
+    /// <summary>Didyma > Assistant, and Talk to Assistant (Ctrl+Alt+Space).</summary>
+    public const int AssistantCommandId = 0x010D;
+    public const int AssistantTalkCommandId = 0x010E;
 
     /// <summary>Results grid right-click > Didyma > Copy as.</summary>
     public const int CopyAsCsvCommandId = 0x0200;

@@ -1,0 +1,10 @@
+{
+  "serverContent": {
+    "modelTurn": {
+      "parts": [
+        { "inlineData": { "mimeType": "audio/pcm;rate=24000", "data": "AAEC" } }
+      ]
+    },
+    "outputTranscription": { "text": "Here are the results." }
+  }
+}

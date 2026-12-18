@@ -1,11 +1,16 @@
+using System;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Shapes;
 
 namespace Didyma.Ssms;
 
-/// <summary>The product's own colours and mark; everything else in the UI follows the SSMS theme.</summary>
+/// <summary>The product's own colours, mark and fonts, and the look every Didyma window shares; everything else follows the SSMS theme.</summary>
 internal static class Brand
 {
     public const string Author = "Umut Koçak";
@@ -19,8 +24,114 @@ internal static class Brand
     public static readonly SolidColorBrush SelectionBrush = Frozen(new SolidColorBrush(Color.FromArgb(0x40, Accent.R, Accent.G, Accent.B)));
     public static readonly LinearGradientBrush Stripe = Frozen(new LinearGradientBrush(Accent, Gold, 0));
 
-    /// <summary>Manrope, embedded in this assembly, for Didyma's own windows; Segoe UI if it cannot load.</summary>
-    public static readonly FontFamily Font = new(new System.Uri("pack://application:,,,/Didyma.Ssms;component/"), "./Fonts/#Manrope, Segoe UI");
+    /// <summary>Segoe UI for text in Didyma's windows: sharp on screen at body sizes, where Manrope turns soft.</summary>
+    public static readonly FontFamily Font = new("Segoe UI");
+
+    /// <summary>Manrope, embedded in this assembly, for large headings only (18 px and up); Segoe UI if it cannot load.</summary>
+    public static readonly FontFamily Display = new(new Uri("pack://application:,,,/Didyma.Ssms;component/"), "./Fonts/#Manrope, Segoe UI");
+
+    private const string Xmlns = "xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' " +
+                                 "xmlns:vs='clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0'";
+
+    private static Style? s_themedScrollBar, s_scrollViewer;
+
+    /// <summary>
+    /// Didyma's look on the root of a window or panel: layout on whole pixels, text in Display mode with ClearType, and
+    /// thin scroll bars in the theme's colours (or <paramref name="scrollBar"/>, for a window with a palette of its own).
+    /// </summary>
+    public static void Apply(FrameworkElement root, Style? scrollBar = null)
+    {
+        root.UseLayoutRounding = true;
+        TextOptions.SetTextFormattingMode(root, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(root, TextRenderingMode.ClearType);
+        root.Resources[typeof(ScrollBar)] = scrollBar ?? (s_themedScrollBar ??= ThinScrollBar(
+            "{DynamicResource {x:Static vs:EnvironmentColors.ScrollBarThumbBackgroundBrushKey}}",
+            "{DynamicResource {x:Static vs:EnvironmentColors.ScrollBarThumbMouseOverBackgroundBrushKey}}"));
+        root.Resources[typeof(ScrollViewer)] = s_scrollViewer ??= ScrollViewerWithoutCorner();
+    }
+
+    /// <summary>
+    /// A thin scroll bar, vertical and horizontal: a rounded <paramref name="thumb"/> on no track, <paramref name="hover"/>
+    /// under the mouse or while dragged; a click beside the thumb pages. Both are XAML brush values (a colour or a resource).
+    /// </summary>
+    public static Style ThinScrollBar(string thumb, string hover) => (Style)XamlReader.Parse($@"
+<Style {Xmlns} TargetType='ScrollBar'>
+  <Style.Resources>
+    <ControlTemplate x:Key='Thumb' TargetType='Thumb'>
+      <Border Name='Fill' CornerRadius='4' Margin='{{TemplateBinding Padding}}' Background='{thumb}' />
+      <ControlTemplate.Triggers>
+        <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Fill' Property='Background' Value='{hover}' /></Trigger>
+        <Trigger Property='IsDragging' Value='True'><Setter TargetName='Fill' Property='Background' Value='{hover}' /></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate>
+    <ControlTemplate x:Key='Page' TargetType='RepeatButton'><Border Background='Transparent' /></ControlTemplate>
+  </Style.Resources>
+  <Setter Property='Width' Value='10' />
+  <Setter Property='MinWidth' Value='10' />
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='ScrollBar'>
+        <Track Name='PART_Track' IsDirectionReversed='True'>
+          <Track.DecreaseRepeatButton><RepeatButton Command='ScrollBar.PageUpCommand' Template='{{StaticResource Page}}' Focusable='False' /></Track.DecreaseRepeatButton>
+          <Track.Thumb><Thumb Template='{{StaticResource Thumb}}' Padding='2,4' /></Track.Thumb>
+          <Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageDownCommand' Template='{{StaticResource Page}}' Focusable='False' /></Track.IncreaseRepeatButton>
+        </Track>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+  <Style.Triggers>
+    <Trigger Property='Orientation' Value='Horizontal'>
+      <Setter Property='Width' Value='Auto' />
+      <Setter Property='MinWidth' Value='0' />
+      <Setter Property='Height' Value='10' />
+      <Setter Property='MinHeight' Value='10' />
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='ScrollBar'>
+            <Track Name='PART_Track'>
+              <Track.DecreaseRepeatButton><RepeatButton Command='ScrollBar.PageLeftCommand' Template='{{StaticResource Page}}' Focusable='False' /></Track.DecreaseRepeatButton>
+              <Track.Thumb><Thumb Template='{{StaticResource Thumb}}' Padding='4,2' /></Track.Thumb>
+              <Track.IncreaseRepeatButton><RepeatButton Command='ScrollBar.PageRightCommand' Template='{{StaticResource Page}}' Focusable='False' /></Track.IncreaseRepeatButton>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Trigger>
+  </Style.Triggers>
+</Style>");
+
+    /// <summary>The standard scroll viewer without its corner square, which is painted in the light system colour where both bars meet.</summary>
+    private static Style ScrollViewerWithoutCorner() => (Style)XamlReader.Parse($@"
+<Style {Xmlns} TargetType='ScrollViewer'>
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='ScrollViewer'>
+        <Grid Background='{{TemplateBinding Background}}'>
+          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition Width='Auto' /></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition /><RowDefinition Height='Auto' /></Grid.RowDefinitions>
+          <ScrollContentPresenter Name='PART_ScrollContentPresenter' Margin='{{TemplateBinding Padding}}' CanContentScroll='{{TemplateBinding CanContentScroll}}'
+                                  Content='{{TemplateBinding Content}}' ContentTemplate='{{TemplateBinding ContentTemplate}}' />
+          <ScrollBar Name='PART_VerticalScrollBar' Grid.Column='1' Cursor='Arrow' Minimum='0' Maximum='{{TemplateBinding ScrollableHeight}}'
+                     ViewportSize='{{TemplateBinding ViewportHeight}}' Value='{{Binding VerticalOffset, Mode=OneWay, RelativeSource={{RelativeSource TemplatedParent}}}}'
+                     Visibility='{{TemplateBinding ComputedVerticalScrollBarVisibility}}' AutomationProperties.AutomationId='VerticalScrollBar' />
+          <ScrollBar Name='PART_HorizontalScrollBar' Grid.Row='1' Orientation='Horizontal' Cursor='Arrow' Minimum='0' Maximum='{{TemplateBinding ScrollableWidth}}'
+                     ViewportSize='{{TemplateBinding ViewportWidth}}' Value='{{Binding HorizontalOffset, Mode=OneWay, RelativeSource={{RelativeSource TemplatedParent}}}}'
+                     Visibility='{{TemplateBinding ComputedHorizontalScrollBarVisibility}}' AutomationProperties.AutomationId='HorizontalScrollBar' />
+        </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>");
+
+    /// <summary>Asks Windows 11 to round a borderless window's corners once it has a handle; older Windows refuses and keeps them square.</summary>
+    public static void RoundCorners(Window window) => window.SourceInitialized += (_, _) =>
+    {
+        var round = 2; // DWMWCP_ROUND
+        _ = DwmSetWindowAttribute(new WindowInteropHelper(window).Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
+    };
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     /// <summary>The Didyma mark (an eye whose pupil is a text caret), drawn at <paramref name="size"/> pixels.</summary>
     public static FrameworkElement Mark(double size)

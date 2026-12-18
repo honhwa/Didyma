@@ -60,6 +60,41 @@ public static class StatementSplitter
     public static int? Previous(string text, int caret) =>
         Flatten(Split(text)).Select(s => s.Start).Where(s => s < caret).OrderByDescending(s => s).Cast<int?>().FirstOrDefault();
 
+    /// <summary>
+    /// Where <paramref name="text"/> first holds <paramref name="sql"/> as whole statements: from the
+    /// start of one statement to the end of the same or a later one, so not commented out, inside a
+    /// string or extended. Line endings, and blanks and comments around the SQL, do not count. Null when it is not there.
+    /// </summary>
+    public static TextSpan? Find(string text, string sql)
+    {
+        var own = Split(sql);
+        if (own.Count == 0) return null;
+
+        var core = sql.Substring(own[0].Start, own[own.Count - 1].End - own[0].Start).Replace("\r\n", "\n");
+        var statements = Flatten(Split(text)).ToList();
+        var ends = new HashSet<int>(statements.Select(s => s.End));
+        foreach (var statement in statements)
+        {
+            if (MatchEnd(text, statement.Start, core) is { } end && ends.Contains(end)) return new TextSpan(statement.Start, end);
+        }
+
+        return null;
+    }
+
+    /// <summary>Where <paramref name="core"/> ends in <paramref name="text"/> when the text holds it from <paramref name="start"/> on, a "\r\n" there matching its "\n".</summary>
+    private static int? MatchEnd(string text, int start, string core)
+    {
+        var i = start;
+        foreach (var c in core)
+        {
+            if (c == '\n' && i + 1 < text.Length && text[i] == '\r' && text[i + 1] == '\n') i++;
+            if (i >= text.Length || text[i] != c) return null;
+            i++;
+        }
+
+        return i;
+    }
+
     internal static SqlStatement? Innermost(IReadOnlyList<SqlStatement> statements, int caret)
     {
         // The last one that holds the caret: in "SELECT 1;|SELECT 2" that is the second.

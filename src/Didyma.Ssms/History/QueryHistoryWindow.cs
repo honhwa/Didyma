@@ -227,6 +227,7 @@ internal sealed class QueryHistoryControl : UserControl
     public QueryHistoryControl()
     {
         FontFamily = Brand.Font;
+        Brand.Apply(this);
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
 

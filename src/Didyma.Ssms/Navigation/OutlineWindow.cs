@@ -37,6 +37,7 @@ internal sealed class OutlineControl : DockPanel
 
     public OutlineControl()
     {
+        Brand.Apply(this);
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         _tree.SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         _tree.SetResourceReference(Control.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
