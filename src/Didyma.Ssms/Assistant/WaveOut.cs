@@ -7,18 +7,21 @@ namespace Didyma.Ssms.Assistant;
 
 /// <summary>
 /// The default speaker at 24 kHz, mono, 16-bit. <see cref="Enqueue"/> and <see cref="Flush"/> may be
-/// called from any thread; a background thread takes back the buffers the device has played.
+/// called from any thread; a background thread takes back the buffers the device has played. After
+/// a device error <see cref="Failed"/> is raised once and later audio is dropped.
 /// </summary>
 internal sealed class WaveOut : IDisposable
 {
     private const int SampleRate = 24000;
+    private const int HandlerWaitMs = 1000;
 
     private readonly object _gate = new();
     private readonly AutoResetEvent _done = new(false);
     private readonly List<IntPtr> _free = new();   // unprepared headers
-    private readonly List<IntPtr> _queued = new(); // prepared and written
+    private readonly List<IntPtr> _queued = new(); // handed to the device
     private readonly IntPtr _handle;
     private readonly Thread? _thread;
+    private bool _failed;
     private bool _disposed;
 
     /// <summary>Opens the default speaker; throws "No speaker found" when there is none.</summary>
@@ -40,6 +43,12 @@ internal sealed class WaveOut : IDisposable
         }
     }
 
+    /// <summary>
+    /// The device failed mid-stream (the message says how); playback has stopped for good. Raised
+    /// once, outside any lock, on the thread that hit the error.
+    /// </summary>
+    public event Action<string>? Failed;
+
     /// <summary>Whether any queued audio has not finished playing.</summary>
     public bool IsPlaying
     {
@@ -49,13 +58,15 @@ internal sealed class WaveOut : IDisposable
         }
     }
 
-    /// <summary>Copies the PCM and queues it after what is already playing.</summary>
+    /// <summary>Copies the PCM and queues it after what is already playing; dropped after a failure.</summary>
     public void Enqueue(byte[] pcm)
     {
         if (pcm.Length == 0) return;
+        string? failure = null;
         lock (_gate)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(WaveOut));
+            if (_failed) return;
             var header = Take(pcm.Length);
             var hdr = WinMm.Read(header);
             Marshal.Copy(pcm, 0, hdr.lpData, pcm.Length);
@@ -63,34 +74,43 @@ internal sealed class WaveOut : IDisposable
             hdr.dwFlags = 0;
             hdr.dwLoops = 0;
             WinMm.Write(header, hdr);
+            _queued.Add(header); // before prepare, so a failure takes it back
             try
             {
                 WinMm.Check(WinMm.waveOutPrepareHeader(_handle, header, WinMm.HeaderSize));
                 WinMm.Check(WinMm.waveOutWrite(_handle, header, WinMm.HeaderSize));
             }
-            catch
+            catch (Exception ex)
             {
-                WinMm.waveOutUnprepareHeader(_handle, header, WinMm.HeaderSize);
-                _free.Add(header);
-                throw;
+                failure = Fail(ex);
             }
-
-            _queued.Add(header);
         }
+
+        if (failure is not null) RaiseFailed(failure);
     }
 
     /// <summary>Stops playback at once and drops everything queued.</summary>
     public void Flush()
     {
+        string? failure = null;
         lock (_gate)
         {
-            if (_disposed) return;
-            WinMm.Check(WinMm.waveOutReset(_handle)); // marks every queued buffer done before it returns
-            Reclaim();
+            if (_disposed || _failed) return;
+            try
+            {
+                WinMm.Check(WinMm.waveOutReset(_handle)); // marks every queued buffer done before it returns
+                Reclaim();
+            }
+            catch (Exception ex)
+            {
+                failure = Fail(ex);
+            }
         }
+
+        if (failure is not null) RaiseFailed(failure);
     }
 
-    /// <summary>Stops, closes the device and frees its buffers; safe to call twice.</summary>
+    /// <summary>Stops, closes the device and frees its buffers; safe to call twice and from a <see cref="Failed"/> handler.</summary>
     public void Dispose()
     {
         lock (_gate)
@@ -104,15 +124,16 @@ internal sealed class WaveOut : IDisposable
                 WinMm.waveOutClose(_handle);
             }
 
+            // The thread reads headers only under the lock and after checking _disposed.
             _free.AddRange(_queued);
             _queued.Clear();
+            foreach (var header in _free) WinMm.FreeHeader(header);
+            _free.Clear();
+            _done.Set();
         }
 
-        _done.Set();
-        _thread?.Join(); // the thread never runs caller code, so this is never that thread
-        foreach (var header in _free) WinMm.FreeHeader(header);
-        _free.Clear();
-        _done.Dispose();
+        // A thread still in a Failed handler ends when it returns; its event is then left to the finalizer.
+        if (_thread is null || (_thread != Thread.CurrentThread && _thread.Join(HandlerWaitMs))) _done.Dispose();
     }
 
     private void Pump()
@@ -120,22 +141,26 @@ internal sealed class WaveOut : IDisposable
         while (true)
         {
             _done.WaitOne();
+            string? failure = null;
             lock (_gate)
             {
                 if (_disposed) return;
+                if (_failed) continue;
                 try
                 {
                     Reclaim();
                 }
                 catch (Exception ex)
                 {
-                    Log.Error("Speaker buffers could not be released.", ex);
+                    failure = Fail(ex);
                 }
             }
+
+            if (failure is not null) RaiseFailed(failure);
         }
     }
 
-    // Moves the headers the device has finished with back to the pool.
+    // Under the lock: moves the headers the device has finished with back to the pool.
     private void Reclaim()
     {
         for (var i = _queued.Count - 1; i >= 0; i--)
@@ -145,6 +170,30 @@ internal sealed class WaveOut : IDisposable
             WinMm.Check(WinMm.waveOutUnprepareHeader(_handle, header, WinMm.HeaderSize));
             _queued.RemoveAt(i);
             _free.Add(header);
+        }
+    }
+
+    // Under the lock: stops playback for good; the caller raises Failed once it has released the lock.
+    private string Fail(Exception ex)
+    {
+        Log.Error("The speaker stopped.", ex);
+        _failed = true;
+        WinMm.waveOutReset(_handle);
+        foreach (var header in _queued) WinMm.waveOutUnprepareHeader(_handle, header, WinMm.HeaderSize);
+        _free.AddRange(_queued);
+        _queued.Clear();
+        return ex.Message;
+    }
+
+    private void RaiseFailed(string message)
+    {
+        try
+        {
+            Failed?.Invoke(message);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("A speaker handler failed.", ex);
         }
     }
 
