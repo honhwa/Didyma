@@ -120,7 +120,7 @@ internal sealed class ConversationView : ScrollViewer
             _empty = null;
         }
 
-        var element = Build(entry);
+        var element = SafeBuild(entry);
         _shown[entry] = element;
         _list.Children.Insert(_list.Children.IndexOf(_thinking), element);
         if (atEnd) ScrollToEnd();
@@ -131,11 +131,28 @@ internal sealed class ConversationView : ScrollViewer
         if (!_shown.TryGetValue(entry, out var old)) return;
         var atEnd = AtEnd();
         var focused = old.IsKeyboardFocusWithin;
-        var element = Build(entry);
-        _list.Children[_list.Children.IndexOf(old)] = element;
+        var element = SafeBuild(entry);
+        // Removed, then inserted: a panel refuses a new child in a slot that still holds the old one.
+        var index = _list.Children.IndexOf(old);
+        _list.Children.RemoveAt(index);
+        _list.Children.Insert(index, element);
         _shown[entry] = element;
         if (focused) element.Loaded += (_, _) => element.Focus(); // a card run with Enter keeps the focus
         if (atEnd) ScrollToEnd();
+    }
+
+    /// <summary>The entry's element; one that cannot be drawn shows why in its place instead of leaving the conversation stale.</summary>
+    private FrameworkElement SafeBuild(ConversationEntry entry)
+    {
+        try
+        {
+            return Build(entry);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("The Assistant could not show a message.", ex);
+            return Error(new ConversationEntry(EntryKind.Error, "This message could not be shown: " + ex.Message));
+        }
     }
 
     private bool AtEnd() => VerticalOffset >= ScrollableHeight - 24;
