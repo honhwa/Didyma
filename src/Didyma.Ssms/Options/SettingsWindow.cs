@@ -133,11 +133,23 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
             BorderThickness = new Thickness(1),
             Child = grid,
         };
+        // Only bare chrome moves the window: DragMove captures the mouse, and a switch or choice pressed under it never got its click.
         root.MouseLeftButtonDown += (_, e) =>
         {
-            if (e.ButtonState == MouseButtonState.Pressed && e.OriginalSource is not (TextBox or Button)) DragMove();
+            if (e.ButtonState == MouseButtonState.Pressed && !InsideControl(e.OriginalSource as DependencyObject)) DragMove();
         };
         return root;
+    }
+
+    /// <summary>Whether the element or a parent of it takes focus (a control, switch, choice segment or link), so it handles the mouse itself.</summary>
+    private bool InsideControl(DependencyObject? element)
+    {
+        for (; element is not null && element != this; element = element is Visual ? VisualTreeHelper.GetParent(element) : LogicalTreeHelper.GetParent(element))
+        {
+            if (element is UIElement { Focusable: true } or ContentElement { Focusable: true }) return true;
+        }
+
+        return false;
     }
 
     private UIElement SidePanel()
