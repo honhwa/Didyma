@@ -192,22 +192,50 @@ public sealed class DidymaPackage : AsyncPackage
 
     /// <summary>
     /// Shows the Didyma toolbar on the first start, which VSCT cannot do; after that it stays as the user leaves it.
-    /// Tried again on the next start if SSMS has not built the toolbar yet.
+    /// SSMS restores its saved toolbar layout while it starts, which hid a bar shown during load, so the bar is shown
+    /// once the shell is up and idle, and again 5 seconds later if the layout hid it meanwhile. Tried again on the
+    /// next start if SSMS has not built the toolbar yet.
     /// </summary>
-    private static void ShowToolbarOnce()
+    private void ShowToolbarOnce()
+    {
+        if (UserSettings.Current.ToolbarShown) return;
+        KnownUIContexts.ShellInitializedContext.WhenActivated(() => _ = JoinableTaskFactory.StartOnIdle(async () =>
+        {
+            try
+            {
+                if (!ShowToolbar()) return;
+                await Task.Delay(TimeSpan.FromSeconds(5), DisposalToken);
+                await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                if (!ShowToolbar()) return;
+                var settings = UserSettings.Current.Clone();
+                settings.ToolbarShown = true;
+                UserSettings.Save(settings);
+            }
+            catch (OperationCanceledException)
+            {
+                // SSMS is closing.
+            }
+            catch (Exception ex)
+            {
+                Log.Error("The Didyma toolbar could not be shown.", ex);
+            }
+        }));
+    }
+
+    /// <summary>Makes the Didyma toolbar visible; false when SSMS has not built it.</summary>
+    private static bool ShowToolbar()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (UserSettings.Current.ToolbarShown || GetGlobalService(typeof(DTE)) is not DTE dte) return;
+        if (GetGlobalService(typeof(DTE)) is not DTE dte) return false;
         // By type as well as name: the Didyma menu is a command bar of that name too.
         foreach (CommandBar bar in (CommandBars)dte.CommandBars)
         {
             if (bar.Type != MsoBarType.msoBarTypeNormal || bar.Name != "Didyma") continue;
-            bar.Visible = true;
-            var settings = UserSettings.Current.Clone();
-            settings.ToolbarShown = true;
-            UserSettings.Save(settings);
-            return;
+            if (!bar.Visible) bar.Visible = true;
+            return true;
         }
+
+        return false;
     }
 
     /// <summary>Each feature starts on its own, so one failure does not take the others down.</summary>
