@@ -10,6 +10,15 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
+## 1.2.0 - 2026-12-18
+
+### Added
+
+- Every release on GitHub carries `Didyma-Setup.exe` and `Didyma.vsix` to download, with its changes
+  as the release notes.
+- *Settings › About*, the setup program and the SSMS extension list say who develops Didyma and link
+  to its GitHub page and release notes.
+
 ## 1.1.0 - 2026-12-18
 
 ### Added
