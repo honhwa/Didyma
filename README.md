@@ -48,7 +48,7 @@ learn what comes next.
 | **Query Insights** | After every run the status bar says what it cost: `2.1 s · CPU 840 ms · 45,210 reads (353 MB) · waits PAGEIOLATCH_SH 820 ms`. *Didyma › Query Insights* adds the `SET STATISTICS IO / TIME` output as a table per table and per statement, and the findings of the plan with what to do about each: missing indexes with a ready `CREATE INDEX`, implicit conversions, lookups, large scans, spills, row estimates far off, memory grants. *Didyma › Analyze Plan* compiles the statement at the caret without running it. The query history records each run's CPU and reads and marks a run far costlier than the earlier runs of the same query. |
 | **Your way** | *Didyma › Settings* opens Didyma's own settings window: sections for completion, aliases and joins, Tab, the editor, the catalog, history, safety and the results grid, a search over every setting, and each change saved as you make it. |
 | **Editor navigation** | The name or `@variable` at the caret lights up wherever its batch uses it, and `BEGIN`, `END` or `CASE` lights up its partner. Hover a table, alias, column, function or variable to see its columns, type or signature, with the same descriptions, indexes and classifications as the list. Statements can be selected, stepped through and run one at a time, aliases and variables renamed with `F2`, and `--region name` … `--endregion` blocks fold. *Didyma › Document Outline* shows the window's regions, modules and statements as a tree (`UPDATE dbo.Orders`, `SELECT … FROM dbo.Lines`) and a click goes there. |
-| **Assistant** | *Didyma › Assistant* docks a panel beside the editor. Hold `Ctrl+Alt+Space` and talk, or type; drag in or `Ctrl+V` a picture with it. "In AOA get today's FL legs out of IST that haven't departed" finds `AeroOpsArchive` and `ops.FlightLeg` by their initials and writes a three-part query into the active window as one undo step, with Undo and Run on it. Only read-only SQL runs, and only once you confirm; anything that changes data is written, never run. Voice and typing use your own Gemini API key. |
+| **Assistant** | *Didyma › Assistant* docks a panel beside the editor. Press `Ctrl+Alt+Space`, talk, and press it again to send, or type; drag in or `Ctrl+V` a picture with it. "In AOA get today's FL legs out of IST that haven't departed" finds `AeroOpsArchive` and `ops.FlightLeg` by their initials and writes a three-part query into the active window as one undo step, with Undo and Copy on its card. Only read-only SQL runs, and only once you press Run (or say yes), unless you chose to be asked only on Production servers; anything that changes data is written, never run. Voice and typing use your own Gemini API key. |
 
 ## Assistant
 
@@ -59,14 +59,19 @@ voice, typed text and pasted pictures, using your own Gemini API key from
 - **Talk or type**: press `Ctrl+Alt+Space` to start listening, press it again — or `Esc` in the
   panel — to send; the mic button does the same. `Enter` sends a typed message, `Shift+Enter` starts
   a new line, and `Ctrl+V` or dragging in a picture attaches it to the next message (copied text
-  still pastes as text) — a screenshot of a spreadsheet, an error dialog or a diagram all work.
+  still pastes as text) — a screenshot of a spreadsheet, an error dialog or a diagram all work. An
+  attached picture waits under the box, where you can remove it, and goes with the next message you
+  type or, if you talk first, ahead of what you say. It is sent without its metadata (camera, GPS).
 - **Finds things by shorthand**: the same matching Didyma's completion uses resolves "AOA" to
   `AeroOpsArchive` and "FL" or "flight leg" to `ops.FlightLeg` before any SQL is written.
 - **Writes, and only runs what you confirm**: a request writes T-SQL into the active query window as
-  one undo step, with Undo and Run on it. Only a read-only statement can run, and only after you
-  confirm — *Settings › Assistant* offers ask every time (default), ask only on Production servers
-  (your environment rules), or never run, write only. Anything that changes data is written, never
-  run; you press F5.
+  one undo step; its card offers Undo and Copy. A statement the assistant wants to run waits on a card
+  that shows all of it, with Run and Not now; saying or typing yes works too. Only a read-only
+  statement can run, and only after you confirm, unless you chose *ask only on Production servers*
+  and the server is not Production — *Settings › Assistant* offers ask every time (default), ask
+  only on Production servers, or never run, write only. Whether a server is Production comes from
+  your environment rules for the query window's server and database. Anything that changes data is
+  written, never run; you press F5.
 - **What it may see** (*Settings › Assistant*, default level 2):
   1. **Names only** — database, schema, table and column names, types, descriptions, and the
      editor's text.
@@ -75,9 +80,14 @@ voice, typed text and pasted pictures, using your own Gemini API key from
      its values masked (quoted strings, parenthesised lists and numbers become `…`).
   3. **Results too** — plus the first rows of a run's results, with columns that look classified
      replaced by `(classified)` on a best-effort basis.
+
+  Lowering the level starts the assistant afresh: what it read or said at the higher level is not
+  sent again, only your own words.
 - **Your key, your model**: voice uses a Gemini Live model (default `gemini-3.8-live`), typing and
   pictures a Gemini text model (default `gemini-3.8-flash`); both drop-downs in *Settings › Assistant*
-  list every model your key can use, so a new family appears without a Didyma update.
+  list every model your key can use, so a new family appears without a Didyma update. A voice session
+  keeps the voice model and voice it started with: changes apply to the next conversation's voice
+  session (*New conversation* in the panel's menu).
 - **What is sent to Google**: what you say, type and paste, and the SQL in the editor, go to Google's
   Gemini API. On a free key Google may use them to improve its products and people may read them; on
   a key from a billed project it does not.

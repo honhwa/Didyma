@@ -466,12 +466,13 @@ public class LiveSessionTests
     {
         const string key = "AIzaSyTest+Key/0123456789=";
         Uri? used = null;
+        string? header = null;
         using var session = new LiveSession(
-            (uri, _) =>
+            (uri, apiKey, _) =>
             {
-                used = uri;
+                (used, header) = (uri, apiKey);
                 throw new WebSocketException(
-                    "Unable to connect to " + uri + " | " + uri.AbsoluteUri,
+                    "Unable to connect to " + uri + " | " + uri.AbsoluteUri + " with key " + Uri.EscapeDataString(apiKey),
                     new InvalidOperationException("Proxy refused " + uri.OriginalString + " with key " + key));
             },
             key,
@@ -480,7 +481,10 @@ public class LiveSessionTests
 
         var error = await Assert.ThrowsAsync<WebSocketException>(() => session.StartAsync(CancellationToken.None)).WaitAsync(Wait);
 
-        Assert.Equal(LiveSession.Endpoint.AbsoluteUri + "?key=" + Uri.EscapeDataString(key), used!.AbsoluteUri);
+        // The key goes in the x-goog-api-key header the connect sets, never in the URI.
+        Assert.Equal(LiveSession.Endpoint, used);
+        Assert.Empty(used!.Query);
+        Assert.Equal(key, header);
         Assert.StartsWith("Could not reach Gemini (proxy or network): Unable to connect to ", error.Message);
         Assert.Contains("Proxy refused", error.Message);
         Assert.DoesNotContain(key, error.ToString());
@@ -523,7 +527,7 @@ public class LiveSessionTests
         public LiveSession Session(Func<ToolCall, CancellationToken, Task<JObject>>? invokeTool = null) =>
             new(Connect, "test-key", Config, invokeTool ?? ((_, _) => Task.FromResult(new JObject())));
 
-        private Task<WebSocket> Connect(Uri uri, CancellationToken ct)
+        private Task<WebSocket> Connect(Uri uri, string apiKey, CancellationToken ct)
         {
             lock (_sockets)
             {

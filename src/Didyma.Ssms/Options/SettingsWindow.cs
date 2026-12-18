@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
-using System.Net;
-using System.Net.Http;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -43,7 +41,6 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
     private static SettingsWindow? s_open;
 
     // Fetched once per SSMS session and shared by the voice and text model pickers; cleared when the key changes.
-    private static readonly HttpClient s_http = NewHttpClient();
     private static IReadOnlyList<GeminiModel>? s_models;
     private static string? s_modelsError;
     private static bool s_modelsLoading;
@@ -558,7 +555,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
                 var error = "";
                 try
                 {
-                    models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
+                    models = await GeminiModels.ListAsync(GeminiHttp.Client, key, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -752,7 +749,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         {
             try
             {
-                s_models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
+                s_models = await GeminiModels.ListAsync(GeminiHttp.Client, key, CancellationToken.None);
             }
             catch (GeminiException ex)
             {
@@ -770,14 +767,6 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
 
             s_open?.RebuildCurrentView();
         });
-    }
-
-    /// <summary>An HttpClient through the system proxy with default credentials, static and reused.</summary>
-    private static HttpClient NewHttpClient()
-    {
-        var proxy = WebRequest.DefaultWebProxy;
-        if (proxy is not null && proxy.Credentials is null) proxy.Credentials = CredentialCache.DefaultCredentials;
-        return new HttpClient(new HttpClientHandler { Proxy = proxy, UseProxy = proxy is not null });
     }
 
     private static Button SmallButton(string text) => new()

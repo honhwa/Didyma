@@ -105,15 +105,6 @@ internal sealed class AssistantVoice : IDisposable
         StateChanged?.Invoke();
     }
 
-    /// <summary>Sends pictures as a user turn; false when no session is open.</summary>
-    public bool SendImages(IReadOnlyList<ContextTurn> turns)
-    {
-        if (_live is not { IsOpen: true } live) return false;
-        lock (_gate) ChainLocked(() => live.SendTurnsAsync(turns, turnComplete: false));
-        Touch();
-        return true;
-    }
-
     /// <summary>The user did something: the session stays open for another 10 minutes.</summary>
     public void Touch()
     {
@@ -310,13 +301,14 @@ internal sealed class AssistantVoice : IDisposable
         StateChanged?.Invoke();
     }
 
-    /// <summary>Production socket for <see cref="LiveSession"/>: through the system proxy. The URI holds the key: never logged.</summary>
-    private static async Task<WebSocket> ConnectAsync(Uri uri, CancellationToken ct)
+    /// <summary>Production socket for <see cref="LiveSession"/>: through the system proxy, the key in the handshake's header (never in the URI, never logged).</summary>
+    private static async Task<WebSocket> ConnectAsync(Uri uri, string key, CancellationToken ct)
     {
         var socket = new ClientWebSocket();
         try
         {
-            socket.Options.Proxy = AssistantSession.SystemProxy();
+            socket.Options.Proxy = GeminiHttp.SystemProxy();
+            socket.Options.SetRequestHeader("x-goog-api-key", key);
             await socket.ConnectAsync(uri, ct).ConfigureAwait(false);
             return socket;
         }

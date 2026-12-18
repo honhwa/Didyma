@@ -138,25 +138,41 @@ internal sealed class WaveOut : IDisposable
 
     private void Pump()
     {
-        while (true)
+        try
         {
-            _done.WaitOne();
-            string? failure = null;
+            while (true)
+            {
+                _done.WaitOne();
+                string? failure = null;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    if (_failed) continue;
+                    try
+                    {
+                        Reclaim();
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = Fail(ex);
+                    }
+                }
+
+                if (failure is not null) RaiseFailed(failure);
+            }
+        }
+        catch (Exception ex)
+        {
+            // Last resort: an exception leaving this thread would end SSMS. The thread stops, and later audio is dropped.
+            Log.Error("The speaker thread failed.", ex);
+            bool raise;
             lock (_gate)
             {
-                if (_disposed) return;
-                if (_failed) continue;
-                try
-                {
-                    Reclaim();
-                }
-                catch (Exception ex)
-                {
-                    failure = Fail(ex);
-                }
+                raise = !_disposed && !_failed;
+                _failed = true;
             }
 
-            if (failure is not null) RaiseFailed(failure);
+            if (raise) RaiseFailed(ex.Message);
         }
     }
 

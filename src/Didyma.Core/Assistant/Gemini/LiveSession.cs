@@ -21,7 +21,7 @@ public sealed class LiveSession : IDisposable
     private static readonly TimeSpan ReconnectWindow = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan CloseTimeout = TimeSpan.FromSeconds(1);
 
-    private readonly Func<Uri, CancellationToken, Task<WebSocket>> _connect;
+    private readonly Func<Uri, string, CancellationToken, Task<WebSocket>> _connect;
     private readonly string _apiKey;
     private readonly LiveConfig _config;
     private readonly Func<ToolCall, CancellationToken, Task<JObject>> _invokeTool;
@@ -43,11 +43,14 @@ public sealed class LiveSession : IDisposable
     private int _disposed;
 
     /// <summary>Creates a session; nothing connects before <see cref="StartAsync"/>.</summary>
-    /// <param name="connect">Creates a socket and connects it to the given URI (proxy and credentials are its concern). The URI carries the API key: never log it.</param>
+    /// <param name="connect">
+    /// Creates a socket and connects it to the given URI with the given API key in its <c>x-goog-api-key</c> request
+    /// header (proxy and credentials are its concern too). Never log the key.
+    /// </param>
     /// <param name="apiKey">The Gemini API key.</param>
     /// <param name="config">The model, system instruction, tools and voice.</param>
     /// <param name="invokeTool">Runs one tool call; its result is sent back to the model. Cancelled when the model withdraws the call or the session ends.</param>
-    public LiveSession(Func<Uri, CancellationToken, Task<WebSocket>> connect, string apiKey, LiveConfig config, Func<ToolCall, CancellationToken, Task<JObject>> invokeTool)
+    public LiveSession(Func<Uri, string, CancellationToken, Task<WebSocket>> connect, string apiKey, LiveConfig config, Func<ToolCall, CancellationToken, Task<JObject>> invokeTool)
     {
         if (string.IsNullOrEmpty(apiKey)) throw new ArgumentException("An API key is required.", nameof(apiKey));
         _connect = connect;
@@ -191,17 +194,16 @@ public sealed class LiveSession : IDisposable
 
     private async Task<WebSocket> OpenSocketAsync(CancellationToken ct)
     {
-        var uri = new Uri(Endpoint.AbsoluteUri + "?key=" + Uri.EscapeDataString(_apiKey));
         try
         {
             // Off the caller's thread: on .NET Framework, ClientWebSocket.ConnectAsync detects the proxy and resolves DNS synchronously.
-            return await Task.Run(() => _connect(uri, ct)).ConfigureAwait(false);
+            return await Task.Run(() => _connect(Endpoint, _apiKey, ct)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             ct.ThrowIfCancellationRequested();
 
-            // The URI holds the key, so the original exception (its message may quote the URI) is not passed on.
+            // The connect had the key, so the original exception (its message may quote it) is not passed on.
             var reason = ex.GetBaseException() == ex ? ex.Message : ex.Message + " (" + ex.GetBaseException().Message + ")";
             throw new WebSocketException("Could not reach Gemini (proxy or network): " + Scrub(reason));
         }

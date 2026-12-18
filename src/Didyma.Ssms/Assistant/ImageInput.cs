@@ -59,7 +59,10 @@ internal static class ImageInput
         return new List<object>();
     }
 
-    /// <summary>A path, PNG bytes or bitmap from <see cref="Take"/> as PNG or JPEG bytes within the size limit; null when it is no readable picture.</summary>
+    /// <summary>
+    /// A path, PNG bytes or bitmap from <see cref="Take"/> as PNG or JPEG bytes within the size limit; null when it is no
+    /// readable picture. Always encoded afresh, so no metadata (EXIF, GPS position, camera) goes along.
+    /// </summary>
     public static (byte[] Data, string Mime)? Encode(object source)
     {
         try
@@ -67,11 +70,8 @@ internal static class ImageInput
             var bytes = source as byte[] ?? (source is string path ? File.ReadAllBytes(path) : null);
             var bitmap = source as BitmapSource ?? Decode(bytes!);
             var jpeg = bytes is not null && bytes.Length > 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
-            var png = bytes is not null && bytes.Length > 8 && bytes[0] == 0x89 && bytes[1] == (byte)'P' && bytes[2] == (byte)'N' && bytes[3] == (byte)'G';
             var mime = jpeg ? "image/jpeg" : "image/png";
             var longSide = Math.Max(bitmap.PixelWidth, bitmap.PixelHeight);
-            if ((jpeg || png) && longSide <= MaxSide) return (bytes!, mime); // already a small PNG or JPEG: sent as it is
-
             if (longSide > MaxSide)
             {
                 var scale = (double)MaxSide / longSide;
@@ -79,7 +79,9 @@ internal static class ImageInput
             }
 
             BitmapEncoder encoder = mime == "image/jpeg" ? new JpegBitmapEncoder { QualityLevel = 90 } : new PngBitmapEncoder();
-            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            // No metadata: the one-argument Create would copy a decoded frame's own.
+            // shortcut: EXIF orientation goes with it, so a phone photo may arrive turned; apply it first if photos matter.
+            encoder.Frames.Add(BitmapFrame.Create(bitmap, null, null, null));
             using var stream = new MemoryStream();
             encoder.Save(stream);
             return (stream.ToArray(), mime);

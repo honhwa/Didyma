@@ -51,14 +51,15 @@ internal sealed class SsmsAssistantHost : IAssistantHost
     /// <summary>Each window's last assistant write and its buffer version right after it, for the panel's Undo. UI thread only.</summary>
     private static readonly Dictionary<string, (string Sql, int Version)> s_writes = new();
 
-    /// <summary>SSMS's result for each window's last run since the assistant started.</summary>
-    private static readonly ConditionalWeakTable<object, StrongBox<string>> s_results = new();
+    /// <summary>SSMS's result for each window's last run since the assistant started, and whether the assistant started that run.</summary>
+    private static readonly ConditionalWeakTable<object, StrongBox<(string Result, bool ByAssistant)>> s_results = new();
 
     /// <param name="Editor">SSMS's SqlScriptEditorControl, the object RunWatcher and the internals key on.</param>
     private sealed record QueryWindow(IWpfTextView View, IVsWindowFrame Frame, ISqlToolsWindowWithConnectionState Editor);
 
+    // Subscribed before any RunAsync's own handler, so for the assistant's run that handler marks it afterwards.
     static SsmsAssistantHost() =>
-        RunWatcher.Completed += (editor, elapsed, result) => s_results.GetValue(editor, key => new StrongBox<string>("")).Value = result;
+        RunWatcher.Completed += (editor, elapsed, result) => Remember(editor, result, byAssistant: false);
 
     public async Task<EditorState?> ReadEditorAsync()
     {
@@ -75,12 +76,13 @@ internal sealed class SsmsAssistantHost : IAssistantHost
             var database = info is null ? "" : QueryWindows.Database(info);
             var environment = info is null ? null : EnvironmentRules.Match(UserSettings.Current.Environments, info.ServerName, database);
             var run = RunWatcher.IsRunning(window.Editor) ? default : ReadRun(window.Editor);
+            var byAssistant = s_results.TryGetValue(window.Editor, out var seen) && seen.Value.ByAssistant;
             await TaskScheduler.Default; // splitting a long script and parsing the Messages stay off the UI thread
 
             var statement = StatementSplitter.At(text, caret);
             return new EditorState(id, info?.ServerName, database.Length > 0 ? database : null, text, selection,
                 statement is null ? null : text.Substring(statement.Start, statement.End - statement.Start),
-                run.Result is { } result ? RunOutcome.FromSsms(result, run.Messages, run.Shapes) : null, environment);
+                run.Result is { } result ? RunOutcome.FromSsms(result, run.Messages, run.Shapes) : null, environment, byAssistant);
         }
         finally
         {
@@ -152,20 +154,23 @@ internal sealed class SsmsAssistantHost : IAssistantHost
             if (Window(windowId) is not { } window) return Failed(NoWindow);
             if (QueryWindows.Connection(window.Editor) is null) return Failed(NotConnected);
             if (RunWatcher.IsRunning(window.Editor)) return Failed("A query is already running in this query window");
-            if (StatementSplitter.Find(window.View.TextSnapshot.GetText(), statement) is not { } span) return Failed("The statement is no longer in the query window");
 
             var completed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
             onCompleted = (editor, elapsed, result) =>
             {
-                if (ReferenceEquals(editor, window.Editor)) completed.TrySetResult(result);
+                if (!ReferenceEquals(editor, window.Editor)) return;
+                Remember(editor, result, byAssistant: true);
+                completed.TrySetResult(result);
             };
             RunWatcher.Completed += onCompleted;
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
             wait.CancelAfter(RunWait);
             using var waited = wait.Token.Register(() => completed.TrySetResult(null));
 
-            // Query.Execute runs in the active document, which is also the window RunWatcher picks up.
+            // Query.Execute runs in the active document, which is also the window RunWatcher picks up. The statement is
+            // found after Show, which can let the user's typing in, so the span selected is the text as it is now.
             ErrorHandler.ThrowOnFailure(window.Frame.Show());
+            if (StatementSplitter.Find(window.View.TextSnapshot.GetText(), statement) is not { } span) return Failed("The statement is no longer in the query window");
             EditorCommandFilter.Execute(window.View, Span.FromBounds(span.Start, span.End));
 
             var outcome = await completed.Task;
@@ -202,11 +207,17 @@ internal sealed class SsmsAssistantHost : IAssistantHost
                 current = server.GetDatabase(snapshot.Database);
             }
 
-            // The current database first (R1), then every other one already read; none is waited for.
+            // The current database first (R1), then every other one already read; none is waited for. The rest come by name
+            // only, so find_objects still offers them as databases.
             var others = server.LoadedDatabases
                 .Where(d => current is null || !string.Equals(d.Name, current.Name, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase);
-            return (current is null ? others : new[] { current }.Concat(others)).ToList();
+                .OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var catalogs = current is null ? others : new[] { current }.Concat(others).ToList();
+            var known = new HashSet<string>(catalogs.Select(d => d.Name), StringComparer.OrdinalIgnoreCase);
+            catalogs.AddRange((server.Databases ?? Array.Empty<string>()).Where(name => !known.Contains(name)).OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .Select(name => new DatabaseCatalog(name, Array.Empty<DbObject>(), Array.Empty<ForeignKey>())));
+            return catalogs;
         }
         finally
         {
@@ -364,7 +375,10 @@ internal sealed class SsmsAssistantHost : IAssistantHost
 
     /// <summary>SSMS's result for the window's last run: "" when it ran before the assistant followed runs (its Messages tell), null when it has not run.</summary>
     private static string? LastResult(object editor, string? messages) =>
-        s_results.TryGetValue(editor, out var seen) ? seen.Value : string.IsNullOrWhiteSpace(messages) ? null : "";
+        s_results.TryGetValue(editor, out var seen) ? seen.Value.Result : string.IsNullOrWhiteSpace(messages) ? null : "";
+
+    private static void Remember(object editor, string result, bool byAssistant) =>
+        s_results.GetValue(editor, key => new StrongBox<(string, bool)>(("", false))).Value = (result, byAssistant);
 
     /// <summary>What the window's last run left: SSMS's result for it (see <see cref="LastResult"/>), its Messages text and each results grid's shape.</summary>
     private static (string? Result, string? Messages, List<ResultShape> Shapes) ReadRun(object editor)

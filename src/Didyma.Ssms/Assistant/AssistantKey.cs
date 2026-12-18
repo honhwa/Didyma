@@ -47,9 +47,13 @@ internal static class AssistantKey
         else File.Move(temp, FilePath);
     }
 
-    /// <summary>Deletes the stored key, if any.</summary>
+    /// <summary>The key was removed; raised on the thread that removed it (the UI thread).</summary>
+    public static event Action? Removed;
+
+    /// <summary>Deletes the stored key, if any, and raises <see cref="Removed"/>.</summary>
     public static void Remove()
     {
         if (File.Exists(FilePath)) File.Delete(FilePath);
+        Removed?.Invoke();
     }
 }

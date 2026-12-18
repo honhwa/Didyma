@@ -47,7 +47,7 @@ public sealed class AssistantWindow : ToolWindowPane
                 await package.JoinableTaskFactory.SwitchToMainThreadAsync(package.DisposalToken);
                 if (pane is not AssistantWindow { Frame: IVsWindowFrame frame } window) return;
                 ErrorHandler.ThrowOnFailure(talk ? frame.ShowNoActivate() : frame.Show());
-                if (talk) window._control.Session.ToggleTalk();
+                if (talk) window._control.ToggleTalk();
             }
             catch (Exception ex)
             {
@@ -125,7 +125,7 @@ internal sealed class AssistantControl : UserControl
         SetResourceReference(ImageThemingUtilities.ImageBackgroundColorProperty, EnvironmentColors.ToolWindowBackgroundColorKey);
         _mic = new Button { Template = Bare, Content = MicFace(), Cursor = Cursors.Hand, ToolTip = "Talk (Ctrl+Alt+Space); press again to send", VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 5, 3) };
         AutomationProperties.SetName(_mic, "Talk");
-        _mic.Click += (_, _) => Session.ToggleTalk();
+        _mic.Click += (_, _) => ToggleTalk();
 
         var root = new DockPanel();
         var header = Header();
@@ -192,6 +192,20 @@ internal sealed class AssistantControl : UserControl
     }
 
     public AssistantSession Session { get; }
+
+    /// <summary>Starts or stops talking; pictures waiting in the input go with a talk that starts, before the user's words.</summary>
+    internal void ToggleTalk()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var pictures = Session.Listening ? null : _pictures.ToList();
+        if (pictures is { Count: > 0 })
+        {
+            _pictures.Clear();
+            ShowPictures();
+        }
+
+        Session.ToggleTalk(pictures);
+    }
 
     private UIElement Header()
     {
@@ -439,6 +453,7 @@ internal sealed class AssistantControl : UserControl
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         if (e.Key != Key.Escape) return;
         if (Session.Listening) Session.ToggleTalk();
         else if (Session.State == SessionState.Speaking) Session.StopSpeaking();
@@ -509,8 +524,7 @@ internal sealed class AssistantControl : UserControl
             {
                 if (pictures.Count < sources.Count) Session.Notice("Could not read the picture.");
                 if (pictures.Count == 0) return;
-                // An open voice session gets them now; otherwise they go with the next typed message.
-                if (Session.SendImagesToVoice(pictures)) return;
+                // Never sent at once: they wait, removable, for the next typed message or the next talk.
                 _pictures.AddRange(pictures);
                 ShowPictures();
             });

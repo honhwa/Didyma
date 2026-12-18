@@ -140,21 +140,37 @@ internal sealed class WaveIn : IDisposable
 
     private void Pump()
     {
-        while (true)
+        try
         {
-            _ready.WaitOne();
-            List<byte[]> filled;
-            string? failure;
-            int epoch;
+            while (true)
+            {
+                _ready.WaitOne();
+                List<byte[]> filled;
+                string? failure;
+                int epoch;
+                lock (_gate)
+                {
+                    if (_disposed) return;
+                    filled = Collect(out failure);
+                    epoch = Volatile.Read(ref _epoch);
+                }
+
+                Raise(filled, epoch);
+                if (failure is not null) Run(() => Failed?.Invoke(failure));
+            }
+        }
+        catch (Exception ex)
+        {
+            // Last resort: an exception leaving this thread would end SSMS. The thread stops, and recording with it.
+            Log.Error("The microphone thread failed.", ex);
             lock (_gate)
             {
                 if (_disposed) return;
-                filled = Collect(out failure);
-                epoch = Volatile.Read(ref _epoch);
+                _recording = false;
+                WinMm.waveInReset(_handle);
             }
 
-            Raise(filled, epoch);
-            if (failure is not null) Run(() => Failed?.Invoke(failure));
+            Run(() => Failed?.Invoke(ex.Message));
         }
     }
 

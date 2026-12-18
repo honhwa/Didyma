@@ -19,7 +19,7 @@ namespace Didyma.Ssms.Assistant;
 /// </summary>
 internal sealed class ConversationView : ScrollViewer
 {
-    private const int SqlPreviewLines = 12;
+    private const int SqlPreviewLines = 12, PendingLines = 20; // a 12 px Consolas line is about 15 px high
     private static readonly FontFamily Code = new("Consolas, Cascadia Mono, Courier New");
 
     private readonly AssistantSession _session;
@@ -244,14 +244,18 @@ internal sealed class ConversationView : ScrollViewer
 
         var body = new StackPanel();
         body.Children.Add(new TextBlock { Text = status, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-        var sql = new TextBlock { Text = Preview(action.Sql ?? ""), FontFamily = Code, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
+        // The user confirms what the card shows, so a statement waiting for Run shows whole.
+        var waiting = action.Kind == "pending";
+        var sql = new TextBlock { Text = Preview(action.Sql ?? "", waiting ? int.MaxValue : SqlPreviewLines), FontFamily = Code, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) };
         if (entry.Undone)
         {
             sql.TextDecorations = TextDecorations.Strikethrough;
             sql.Opacity = 0.6;
         }
 
-        body.Children.Add(sql);
+        body.Children.Add(waiting
+            ? new ScrollViewer { Content = sql, MaxHeight = PendingLines * 15, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Focusable = false }
+            : sql);
         if (!string.IsNullOrEmpty(detail)) body.Children.Add(new TextBlock { Text = detail, Opacity = 0.75, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
 
         var buttons = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -329,10 +333,10 @@ internal sealed class ConversationView : ScrollViewer
         }
     }
 
-    /// <summary>The first lines of a statement; the whole of it is in the query window.</summary>
-    private static string Preview(string sql)
+    /// <summary>The first <paramref name="maxLines"/> lines of a statement; the whole of it is in the query window.</summary>
+    private static string Preview(string sql, int maxLines)
     {
         var lines = sql.Replace("\r\n", "\n").Trim('\n').Split('\n');
-        return lines.Length <= SqlPreviewLines ? string.Join("\n", lines) : string.Join("\n", lines.Take(SqlPreviewLines)) + "\n…";
+        return lines.Length <= maxLines ? string.Join("\n", lines) : string.Join("\n", lines.Take(maxLines)) + "\n…";
     }
 }

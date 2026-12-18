@@ -15,11 +15,17 @@ VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged 
 ### Added
 
 - **Assistant**: *Didyma › Assistant* (or `Ctrl+Alt+Space`) docks a panel beside the editor for one
-  conversation of voice, typed text and pasted pictures, using your own Gemini API key.
+  conversation of voice, typed text and pasted pictures, using your own Gemini API key. Press
+  `Ctrl+Alt+Space` to talk and again to send.
 - It finds tables and columns by the same shorthand Didyma's completion understands and writes T-SQL
-  into the active query window as one undo step, with Undo and Run on it.
-- Only read-only SQL can run, and only after you confirm; *Settings › Assistant* offers ask every
-  time (default), ask only on Production servers, or never run, write only.
+  into the active query window as one undo step; a written statement's card has Undo and Copy, a
+  statement waiting to run has Run and Not now.
+- Only read-only SQL can run, and only after you confirm, unless you chose to be asked only on
+  Production servers and the query window's server and database are not Production by your
+  environment rules; *Settings › Assistant* offers ask every time (default), ask only on Production
+  servers, or never run, write only.
+- Lowering the data level starts the assistant afresh; voice model and voice changes apply to the
+  next conversation's voice session.
 - A data level setting (default 2) decides what the assistant may see, from names only up to sampled
   values, run outcomes and, at level 3, the first rows of a result with classified columns masked.
 - Voice uses a Gemini Live model, typing and pictures a Gemini text model, both chosen in

@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -97,27 +96,24 @@ internal sealed class AssistantSession : IDisposable
     public const string NoKeyMessage = "Add your Gemini API key in Settings to use the assistant.";
     private const int RecentTurns = 20;
 
-    // One client for every window, as HttpClient is meant to be used, through the system proxy (R3).
-    private static readonly Lazy<HttpClient> s_http = new(() =>
-    {
-        var proxy = SystemProxy();
-        return new HttpClient(new HttpClientHandler { Proxy = proxy, UseProxy = proxy is not null });
-    });
-
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private readonly IAssistantHost _host = new SsmsAssistantHost();
     private readonly List<ConversationEntry> _entries = new();
     private readonly AssistantVoice _voice;
+    private readonly object _levelGate = new();
     private CancellationTokenSource _conversation = new(); // cancelled, never disposed, so its tokens stay usable
     private AssistantToolbox _toolbox;
     private int _generation; // bumped by a new conversation: work posted for an older one is dropped
     private ConversationEntry? _voiceUser, _voiceAnswer, _typedAnswer;
     private TextChat? _text;
     private string? _textKey;
+    private AssistantDataLevel _highest; // the highest data level the tools were read at since both models last started afresh; under _levelGate
+    private int _freshFrom; // the entries before it are replayed as the user's words only: the data level went down after them
 
     public AssistantSession()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        AssistantKey.Removed += OnKeyRemoved;
         _toolbox = NewToolbox();
         _voice = new AssistantVoice(PrepareVoice, () => UnseenTurns(live: true));
         _voice.FreshSession += () =>
@@ -160,14 +156,23 @@ internal sealed class AssistantSession : IDisposable
 
     public IReadOnlyList<ConversationEntry> Entries => _entries;
 
-    /// <summary>Starts listening (opening the voice session if needed), or stops and sends what was said.</summary>
-    public void ToggleTalk()
+    /// <summary>
+    /// Starts listening (opening the voice session if needed), or stops and sends what was said. Pictures given at the
+    /// start become a user turn the voice session gets before the user's words.
+    /// </summary>
+    public void ToggleTalk(IReadOnlyList<(byte[] Data, string Mime)>? pictures = null)
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         if (!_voice.Listening)
         {
-            _toolbox.UserTurn();
+            StartFreshIfLevelWentDown();
+            if (pictures is { Count: > 0 }) Add(new ConversationEntry(EntryKind.User, "", pictures));
             _voiceUser = Done(_voiceUser);
             _voiceAnswer = Done(_voiceAnswer);
+        }
+        else
+        {
+            _toolbox.UserTurn(); // the user's words go now: a run proposed before them may run
         }
 
         _voice.Toggle();
@@ -184,6 +189,7 @@ internal sealed class AssistantSession : IDisposable
     {
         text = text.Trim();
         if (Busy || (text.Length == 0 && images.Count == 0)) return;
+        StartFreshIfLevelWentDown();
         var (toolbox, generation, ct) = (_toolbox, _generation, _conversation.Token);
         var user = Add(new ConversationEntry(EntryKind.User, text, images) { SeenByText = true });
         _toolbox.UserTurn();
@@ -205,7 +211,7 @@ internal sealed class AssistantSession : IDisposable
 
         if (_text is null || _textKey != key)
         {
-            _text = new TextChat(s_http.Value, key, () => UserSettings.Current.AssistantTextModel,
+            _text = new TextChat(GeminiHttp.Client, key, () => UserSettings.Current.AssistantTextModel,
                 () => AssistantPrompt.Build(UserSettings.Current.AssistantOptions, DateTime.Today, voice: false),
                 toolbox.Declarations, toolbox.InvokeAsync);
             _textKey = key;
@@ -251,15 +257,7 @@ internal sealed class AssistantSession : IDisposable
         });
     }
 
-    /// <summary>Sends pictures to the open voice session as a user turn; false when none is open (they wait for the next typed message).</summary>
-    public bool SendImagesToVoice(IReadOnlyList<(byte[] Data, string Mime)> images)
-    {
-        if (!_voice.SendImages(images.Select(i => new ContextTurn("user", "", i.Data, i.Mime)).ToList())) return false;
-        Add(new ConversationEntry(EntryKind.User, "", images) { SeenByLive = true });
-        return true;
-    }
-
-    /// <summary>A pending card's Run: the user's confirmation, then the run itself.</summary>
+    /// <summary>A pending card's Run: the user's confirmation of the statement the card shows, then the run itself.</summary>
     public void Run(ConversationEntry card)
     {
         if (card.Action?.Kind != "pending" || card.Running) return;
@@ -267,10 +265,11 @@ internal sealed class AssistantSession : IDisposable
         card.Running = true;
         card.Detail = null;
         Updated(card);
-        var (toolbox, generation, ct) = (_toolbox, _generation, _conversation.Token);
+        var (toolbox, generation, ct, sql) = (_toolbox, _generation, _conversation.Token, card.Action.Sql);
         _ = Task.Run(async () =>
         {
-            var result = await toolbox.InvokeAsync("run_pending", new JObject(), ct).ConfigureAwait(false);
+            // The toolbox refuses if the statement waiting is no longer the one the user confirmed.
+            var result = await toolbox.InvokeAsync("run_pending", new JObject { ["sql"] = sql }, ct).ConfigureAwait(false);
             if ((string?)result["error"] is not { } error) return;
             _ui.Post(() =>
             {
@@ -328,8 +327,10 @@ internal sealed class AssistantSession : IDisposable
         _conversation = new CancellationTokenSource();
         _text = null;
         _textKey = null;
+        lock (_levelGate) _highest = 0;
         _toolbox = NewToolbox();
         _entries.Clear();
+        _freshFrom = 0;
         _voiceUser = _voiceAnswer = _typedAnswer = null;
         Busy = false;
         Refresh();
@@ -337,23 +338,26 @@ internal sealed class AssistantSession : IDisposable
 
     public void Dispose()
     {
+        AssistantKey.Removed -= OnKeyRemoved;
         _generation++;
         _conversation.Cancel();
         _voice.Dispose();
     }
 
-    /// <summary>The system proxy, answering its challenges with the Windows login unless SSMS already gave it credentials.</summary>
-    internal static IWebProxy? SystemProxy()
-    {
-        var proxy = WebRequest.DefaultWebProxy;
-        if (proxy is not null && proxy.Credentials is null) proxy.Credentials = CredentialCache.DefaultCredentials;
-        return proxy;
-    }
-
     private AssistantToolbox NewToolbox()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        var toolbox = new AssistantToolbox(_host, () => UserSettings.Current.AssistantOptions);
+        // Every tool call and declaration reads the options here (on any thread), so the highest level the models worked at is known.
+        var toolbox = new AssistantToolbox(_host, () =>
+        {
+            var options = UserSettings.Current.AssistantOptions;
+            lock (_levelGate)
+            {
+                if (options.Data > _highest) _highest = options.Data;
+            }
+
+            return options;
+        });
         var generation = _generation;
         toolbox.ActionTaken += action => _ui.Post(() =>
         {
@@ -361,6 +365,47 @@ internal sealed class AssistantSession : IDisposable
             if (generation == _generation) OnAction(action);
         });
         return toolbox;
+    }
+
+    /// <summary>
+    /// When the data level went down since the models last read it, both start afresh at the new level: the text chat
+    /// and the voice session (with its resumption handle) are dropped, an answer in progress stops, and the earlier
+    /// turns are replayed as the user's own words only, so nothing read or said at the higher level is sent again.
+    /// </summary>
+    private void StartFreshIfLevelWentDown()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var level = UserSettings.Current.AssistantOptions.Data;
+        lock (_levelGate)
+        {
+            if (level >= _highest) return;
+            _highest = level;
+        }
+
+        CloseModels();
+        _freshFrom = _entries.Count;
+        Notice("The data level went down: the assistant starts fresh.");
+    }
+
+    /// <summary>Removing the API key closes the voice session and the text chat; the conversation stays on screen.</summary>
+    private void OnKeyRemoved()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        CloseModels();
+    }
+
+    /// <summary>Drops the text chat, closes the voice session and forgets its handle, and stops a typed answer or tool call in progress.</summary>
+    private void CloseModels()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _conversation.Cancel();
+        _conversation = new CancellationTokenSource();
+        _text = null;
+        _textKey = null;
+        _voice.Reset();
+        _voiceUser = Done(_voiceUser);
+        _voiceAnswer = Done(_voiceAnswer);
+        _typedAnswer = Done(_typedAnswer);
     }
 
     /// <summary>What a voice session about to open needs: its setup, and tools bound to this conversation's toolbox.</summary>
@@ -463,17 +508,24 @@ internal sealed class AssistantSession : IDisposable
         return string.Join(", ", sets.Select(s => (long?)s["rows"] is 1 ? "1 row" : ((long?)s["rows"] ?? 0).ToString("N0", CultureInfo.CurrentCulture) + " rows"));
     }
 
-    /// <summary>The user and assistant turns the live (or text) model has not seen, the last 20 of them; marks them all seen.</summary>
+    /// <summary>
+    /// The user and assistant turns the live (or text) model has not seen, the last 20 of them; marks them all seen.
+    /// Turns from before the data level went down give only the user's words.
+    /// </summary>
     private List<ContextTurn> UnseenTurns(bool live)
     {
         var turns = new List<ContextTurn>();
-        foreach (var entry in _entries.Where(e => e.Kind is EntryKind.User or EntryKind.Assistant && !e.Streaming && !(live ? e.SeenByLive : e.SeenByText)))
+        for (var index = 0; index < _entries.Count; index++)
         {
+            var entry = _entries[index];
+            if (entry.Kind is not (EntryKind.User or EntryKind.Assistant) || entry.Streaming || (live ? entry.SeenByLive : entry.SeenByText)) continue;
             if (live) entry.SeenByLive = true;
             else entry.SeenByText = true;
+            var wordsOnly = index < _freshFrom;
+            if (wordsOnly && entry.Kind != EntryKind.User) continue;
             var role = entry.Kind == EntryKind.User ? "user" : "model";
             if (entry.Text.Length > 0) turns.Add(new ContextTurn(role, entry.Text));
-            turns.AddRange(entry.Images.Select(i => new ContextTurn(role, "", i.Data, i.Mime)));
+            if (!wordsOnly) turns.AddRange(entry.Images.Select(i => new ContextTurn(role, "", i.Data, i.Mime)));
         }
 
         return turns.Skip(Math.Max(0, turns.Count - RecentTurns)).ToList();
