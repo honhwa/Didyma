@@ -38,6 +38,7 @@ internal sealed class ClosedTabsWindow : DialogWindow
     private ClosedTabsWindow()
     {
         Title = "Recently Closed - Didyma";
+        Brand.Apply(this);
         Width = 620;
         Height = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

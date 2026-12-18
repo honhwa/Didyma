@@ -119,6 +119,7 @@ internal sealed class AssistantControl : UserControl
         _view = new ConversationView(Session);
         FontFamily = Brand.Font;
         FontSize = 12.5;
+        Brand.Apply(this);
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
         // Lets the warning icon follow a dark theme instead of staying dark.

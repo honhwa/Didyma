@@ -3,13 +3,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -48,7 +46,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
     private readonly DidymaSettings _settings = UserSettings.Current.Clone();
     private readonly StackPanel _nav = new();
     private readonly StackPanel _rows = new();
-    private readonly TextBlock _title = new() { FontFamily = Brand.Font, FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brush(Ink) };
+    private readonly TextBlock _title = new() { FontFamily = Brand.Display, FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brush(Ink) };
     private readonly TextBlock _summary = new() { FontSize = 13.5, Foreground = Brush(Muted), Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly TextBox _search = new();
     private readonly List<(SettingItem Item, FrameworkElement Row)> _shown = new();
@@ -93,15 +91,12 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         ShowInTaskbar = false;
         // Borderless without AllowsTransparency: a layered window draws text in greyscale, not ClearType.
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false });
-        SourceInitialized += (_, _) => RoundCorners();
-        // Segoe UI below 14 px: Manrope's spacing breaks up there on screen. The title, labels and sections keep Manrope.
-        FontFamily = new FontFamily("Segoe UI");
+        Brand.RoundCorners(this);
+        // Segoe UI for the text: Manrope's spacing breaks up on screen below 18 px. The title and the brand keep Manrope.
+        FontFamily = Brand.Font;
         FontSize = 13.5;
-        UseLayoutRounding = true;
         SnapsToDevicePixels = true;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-        TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
-        Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), ThinScrollBar());
+        Brand.Apply(this, Brand.ThinScrollBar("#3A3570", "#4A4490"));
         Resources.MergedDictionaries.Add(InputStyles());
         Content = Chrome();
         KeyDown += (_, e) =>
@@ -161,7 +156,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         mark.Margin = new Thickness(0, 0, 10, 0);
         brand.Children.Add(mark);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(new TextBlock { Text = "Didyma", FontFamily = Brand.Font, FontSize = 19, FontWeight = FontWeights.Bold, Foreground = Brush(Ink) });
+        words.Children.Add(new TextBlock { Text = "Didyma", FontFamily = Brand.Display, FontSize = 19, FontWeight = FontWeights.Bold, Foreground = Brush(Ink) });
         words.Children.Add(new TextBlock { Text = "Settings", FontSize = 12, Foreground = Brush(Muted) });
         brand.Children.Add(words);
         DockPanel.SetDock(brand, Dock.Top);
@@ -874,16 +869,6 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         return button;
     }
 
-    /// <summary>A slim rounded thumb without arrows, in place of the light system scroll bar.</summary>
-    private static Style ThinScrollBar() => (Style)System.Windows.Markup.XamlReader.Parse(
-        "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='ScrollBar'>" +
-        "<Setter Property='Width' Value='10'/><Setter Property='MinWidth' Value='10'/>" +
-        "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ScrollBar'>" +
-        "<Track Name='PART_Track' IsDirectionReversed='True'><Track.Thumb><Thumb><Thumb.Template>" +
-        "<ControlTemplate TargetType='Thumb'><Border CornerRadius='4' Background='#3A3570' Margin='2,4'/></ControlTemplate>" +
-        "</Thumb.Template></Thumb></Track.Thumb></Track>" +
-        "</ControlTemplate></Setter.Value></Setter></Style>");
-
     /// <summary>
     /// Dark templates for every text box, password box and drop-down in the window, in place of the light system ones:
     /// a violet border on keyboard focus, violet selection, and a dark list with readable items.
@@ -932,16 +917,6 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='Root' Property='Opacity' Value='0.5'/></Trigger>" +
         "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>" +
         "</ResourceDictionary>");
-
-    /// <summary>Rounds the window's corners on Windows 11; older Windows refuses the attribute and keeps them square.</summary>
-    private void RoundCorners()
-    {
-        var round = 2; // DWMWCP_ROUND
-        _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     /// <summary>A border that shows its content, lightens on hover and shows keyboard focus.</summary>
     private static ControlTemplate FlatButton()

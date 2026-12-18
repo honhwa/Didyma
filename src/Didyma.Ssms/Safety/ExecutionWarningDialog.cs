@@ -26,6 +26,7 @@ internal sealed class ExecutionWarningDialog : DialogWindow
         ShowInTaskbar = false;
         HasHelpButton = false;
         ThemedDialogStyleLoader.SetUseDefaultThemedDialogStyles(this, true);
+        Brand.Apply(this);
         SetResourceReference(BackgroundProperty, ThemedDialogColors.WindowPanelBrushKey);
         SetResourceReference(ForegroundProperty, ThemedDialogColors.WindowPanelTextBrushKey);
 

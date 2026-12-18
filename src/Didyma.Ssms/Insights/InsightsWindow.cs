@@ -59,6 +59,7 @@ internal sealed class InsightsControl : UserControl
     {
         FontFamily = Brand.Font;
         FontSize = 12.5;
+        Brand.Apply(this);
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
 
@@ -372,7 +373,7 @@ internal sealed class InsightsControl : UserControl
         var panel = new StackPanel();
         panel.Children.Add(new TextBlock { Text = label, FontSize = 11, Opacity = 0.7 });
         var line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(new TextBlock { Text = value, FontSize = 18, FontWeight = FontWeights.SemiBold });
+        line.Children.Add(new TextBlock { Text = value, FontFamily = Brand.Display, FontSize = 18, FontWeight = FontWeights.SemiBold });
         if (sub is not null) line.Children.Add(new TextBlock { Text = sub, Opacity = 0.7, Margin = new Thickness(6, 0, 0, 3), VerticalAlignment = VerticalAlignment.Bottom });
         panel.Children.Add(line);
         return new Border { Child = panel, Padding = new Thickness(10, 6, 12, 6), Margin = new Thickness(0, 4, 8, 0), CornerRadius = new CornerRadius(6), Background = Shade(0.06), MinWidth = 90 };

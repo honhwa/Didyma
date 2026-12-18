@@ -95,9 +95,11 @@ internal sealed class GridFindWindow : Window
         origin.GetCurrentCell(out var row, out var column);
         _start = new CellHit(originIndex, Math.Max(0, row), Math.Max(0, Array.IndexOf(_grids[originIndex].UiColumns, column)));
 
+        // Borderless and opaque: a layered (transparent) window or a shadow effect draws its text in greyscale, not ClearType.
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
+        Brand.RoundCorners(this);
+        Brand.Apply(this);
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
         SizeToContent = SizeToContent.Height;
@@ -153,19 +155,12 @@ internal sealed class GridFindWindow : Window
         row.Children.Add(_box);
 
         var layout = new DockPanel();
-        var stripe = new Border { Height = 2, Background = Brand.Stripe, CornerRadius = new CornerRadius(6, 6, 0, 0) };
+        var stripe = new Border { Height = 2, Background = Brand.Stripe };
         DockPanel.SetDock(stripe, Dock.Top);
         layout.Children.Add(stripe);
         layout.Children.Add(row);
 
-        var chrome = new Border
-        {
-            Child = layout,
-            CornerRadius = new CornerRadius(6),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 10, 10),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.35 },
-        };
+        var chrome = new Border { Child = layout, BorderThickness = new Thickness(1) };
         chrome.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         chrome.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         chrome.SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);

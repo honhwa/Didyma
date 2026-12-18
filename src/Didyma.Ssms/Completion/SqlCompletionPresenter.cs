@@ -9,7 +9,6 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using Microsoft.VisualStudio.Imaging;
 using Microsoft.VisualStudio.Imaging.Interop;
 using Microsoft.VisualStudio.Language.Intellisense.AsyncCompletion;
@@ -87,7 +86,8 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
         _scrollThumb.Background = Brand.AccentBrush;
         _popup = new Popup
         {
-            AllowsTransparency = true,
+            // Opaque and without a shadow effect: a layered popup or an effect draws its text in greyscale, not ClearType.
+            AllowsTransparency = false,
             StaysOpen = true,
             Focusable = false,
             Placement = PlacementMode.Bottom, // under the word, or above it when the screen ends
@@ -204,16 +204,8 @@ internal sealed class SqlCompletionPresenter : ICompletionPresenter, IDisposable
         stack.Children.Add(footerBorder);
         stack.Children.Add(body);
 
-        var chrome = new Border
-        {
-            CornerRadius = new CornerRadius(5),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 12, 12), // room for the shadow
-            Child = stack,
-            LayoutTransform = _scale,
-            Effect = new DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.35 },
-            ClipToBounds = false,
-        };
+        var chrome = new Border { BorderThickness = new Thickness(1), Child = stack, LayoutTransform = _scale };
+        Brand.Apply(chrome);
         chrome.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         chrome.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         chrome.SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);

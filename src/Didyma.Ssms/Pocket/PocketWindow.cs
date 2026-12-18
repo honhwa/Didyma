@@ -90,9 +90,11 @@ internal sealed class PocketWindow : Window
         FontFamily = Brand.Font;
         _editorSelection = view.Selection.IsEmpty ? "" : view.Selection.StreamSelectionSpan.GetText();
 
+        // Borderless and opaque: a layered (transparent) window or a shadow effect draws its text in greyscale, not ClearType.
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
+        SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
+        Brand.RoundCorners(this);
+        Brand.Apply(this);
         ShowInTaskbar = false;
         ResizeMode = ResizeMode.NoResize;
         Width = 820;
@@ -162,7 +164,7 @@ internal sealed class PocketWindow : Window
         bottomBorder.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
 
         var layout = new DockPanel();
-        var stripe = new Border { Height = 2, Background = Brand.Stripe, CornerRadius = new CornerRadius(8, 8, 0, 0) };
+        var stripe = new Border { Height = 2, Background = Brand.Stripe };
         DockPanel.SetDock(stripe, Dock.Top);
         DockPanel.SetDock(top, Dock.Top);
         DockPanel.SetDock(bottomBorder, Dock.Bottom);
@@ -171,14 +173,7 @@ internal sealed class PocketWindow : Window
         layout.Children.Add(bottomBorder);
         layout.Children.Add(body);
 
-        var chrome = new Border
-        {
-            Child = layout,
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 14, 14),
-            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Opacity = 0.4 },
-        };
+        var chrome = new Border { Child = layout, BorderThickness = new Thickness(1) };
         chrome.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         chrome.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         chrome.SetResourceReference(TextElement.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);

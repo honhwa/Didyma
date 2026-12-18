@@ -239,6 +239,7 @@ internal sealed class CellViewerWindow : Window
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
         Resources.MergedDictionaries.Add(Styles.Value);
+        Brand.Apply(this);
         _actualSize.Style = (Style)Resources["ActionToggle"];
         _views = new UIElement[] { _text, _hex, _imageScroll, _pdf };
         _viewButtons = new[] { MakeViewButton("Text", View.Text), MakeViewButton("Hex", View.Hex), MakeViewButton("Image", View.Image), MakeViewButton("PDF", View.Pdf) };

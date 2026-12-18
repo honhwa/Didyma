@@ -35,7 +35,7 @@ public sealed class OptionsPage : UIElementDialogPage
         var mark = Brand.Mark(36);
         mark.Margin = new Thickness(0, 0, 12, 0);
         title.Children.Add(mark);
-        title.Children.Add(new TextBlock { Text = "Didyma", FontFamily = Brand.Font, FontSize = 22, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+        title.Children.Add(new TextBlock { Text = "Didyma", FontFamily = Brand.Display, FontSize = 22, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
         panel.Children.Add(title);
         panel.Children.Add(new TextBlock
         {
