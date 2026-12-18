@@ -1,5 +1,8 @@
 using System;
 using System.Globalization;
+using System.Net.Http;
+using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
@@ -56,4 +59,28 @@ public static class GeminiError
         404 => "Not Found",
         _ => status.ToString(CultureInfo.InvariantCulture),
     };
+}
+
+/// <summary>HTTP request helpers shared by <see cref="TextChat"/> and <see cref="GeminiModels"/>.</summary>
+internal static class GeminiHttp
+{
+    /// <summary>Sends the request; a network failure becomes a <see cref="GeminiException"/>, but a caller-driven cancellation still throws its own <see cref="OperationCanceledException"/>.</summary>
+    public static async Task<HttpResponseMessage> SendAsync(HttpClient http, HttpRequestMessage request, HttpCompletionOption completionOption, CancellationToken ct)
+    {
+        try
+        {
+            return await http.SendAsync(request, completionOption, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new GeminiException("Could not reach Gemini (proxy or network): " + ex.Message);
+        }
+        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new GeminiException("Could not reach Gemini (proxy or network): " + ex.Message);
+        }
+    }
+
+    /// <summary>Removes the API key, in case Gemini ever echoes it back in a response body.</summary>
+    public static string Scrub(string text, string apiKey) => text.Replace(apiKey, "***");
 }

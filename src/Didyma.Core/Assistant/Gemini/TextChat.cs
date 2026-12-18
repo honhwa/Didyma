@@ -88,7 +88,8 @@ public sealed class TextChat
                     return;
                 }
 
-                _history.Add(modelContent);
+                // Built locally and appended only once every call answered: an exception (including cancellation)
+                // partway through must not leave this round's functionCall dangling in history without its answer.
                 var responseParts = new JArray();
                 foreach (var call in calls)
                 {
@@ -98,6 +99,7 @@ public sealed class TextChat
                     responseParts.Add(new JObject { ["functionResponse"] = functionResponse });
                 }
 
+                _history.Add(modelContent);
                 _history.Add(new JObject { ["role"] = "user", ["parts"] = responseParts });
             }
         }
@@ -125,65 +127,68 @@ public sealed class TextChat
         };
         request.Headers.Add("x-goog-api-key", _apiKey);
 
-        HttpResponseMessage response;
-        try
+        using var response = await GeminiHttp.SendAsync(_http, request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
         {
-            response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        }
-        catch (HttpRequestException ex)
-        {
-            throw new GeminiException("Could not reach Gemini (proxy or network): " + ex.Message);
-        }
-        catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
-        {
-            throw new GeminiException("Could not reach Gemini (proxy or network): " + ex.Message);
+            var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            throw GeminiError.FromResponse((int)response.StatusCode, GeminiHttp.Scrub(errorBody, _apiKey));
         }
 
-        using (response)
+        var parts = new JArray();
+        string? blockReason = null;
+        string? finishReason = null;
+        var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
+        using (stream)
+        using (ct.Register(() => stream.Dispose()))
+        using (var reader = new StreamReader(stream, Encoding.UTF8))
         {
-            if (!response.IsSuccessStatusCode)
+            while (true)
             {
-                var errorBody = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                throw GeminiError.FromResponse((int)response.StatusCode, Scrub(errorBody));
-            }
-
-            var parts = new JArray();
-            var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-            using (stream)
-            using (ct.Register(() => stream.Dispose()))
-            using (var reader = new StreamReader(stream, Encoding.UTF8))
-            {
-                while (true)
+                string? line;
+                try
                 {
-                    string? line;
-                    try
-                    {
-                        line = await reader.ReadLineAsync().ConfigureAwait(false);
-                    }
-                    catch (Exception) when (ct.IsCancellationRequested)
-                    {
-                        throw new OperationCanceledException(ct);
-                    }
+                    line = await reader.ReadLineAsync().ConfigureAwait(false);
+                }
+                catch (Exception) when (ct.IsCancellationRequested)
+                {
+                    throw new OperationCanceledException(ct);
+                }
 
-                    if (line is null) break;
-                    if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
-                    var payload = line.Substring("data:".Length).Trim();
-                    if (payload.Length == 0) continue;
+                if (line is null) break;
+                if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+                var payload = line.Substring("data:".Length).Trim();
+                if (payload.Length == 0) continue;
 
-                    var candidate = (JObject.Parse(payload)["candidates"] as JArray)?.FirstOrDefault() as JObject;
-                    var candidateParts = (candidate?["content"] as JObject)?["parts"] as JArray;
-                    if (candidateParts is null) continue;
+                JObject chunk;
+                try
+                {
+                    chunk = JObject.Parse(payload);
+                }
+                catch (JsonException)
+                {
+                    throw new GeminiException("Gemini sent an unreadable answer");
+                }
 
-                    foreach (var part in candidateParts.OfType<JObject>())
-                    {
-                        parts.Add(part);
-                        if ((string?)part["text"] is { } delta && (bool?)part["thought"] != true) onText(delta);
-                    }
+                if ((string?)chunk["promptFeedback"]?["blockReason"] is { } block) blockReason = block;
+                var candidate = (chunk["candidates"] as JArray)?.FirstOrDefault() as JObject;
+                if ((string?)candidate?["finishReason"] is { } finish) finishReason = finish;
+
+                var candidateParts = (candidate?["content"] as JObject)?["parts"] as JArray;
+                if (candidateParts is null) continue;
+
+                foreach (var part in candidateParts.OfType<JObject>())
+                {
+                    parts.Add(part);
+                    if ((string?)part["text"] is { } delta && (bool?)part["thought"] != true) onText(delta);
                 }
             }
-
-            return new JObject { ["role"] = "model", ["parts"] = parts };
         }
+
+        // No parts at all: a prompt-level block, a candidate finished (SAFETY, RECITATION, ...) without
+        // producing content, or some other empty answer. Nothing to show the user and nothing to keep in history.
+        if (parts.Count == 0) throw new GeminiException("Gemini did not answer: " + (blockReason ?? finishReason ?? "no content"));
+
+        return new JObject { ["role"] = "model", ["parts"] = parts };
     }
 
     private static IReadOnlyList<(string? Id, string Name, JObject Args)> FunctionCalls(JObject modelContent) =>
@@ -203,7 +208,4 @@ public sealed class TextChat
 
     private static JObject InlineData(byte[] data, string mime) =>
         new() { ["inlineData"] = new JObject { ["mimeType"] = mime, ["data"] = Convert.ToBase64String(data) } };
-
-    /// <summary>Removes the API key, in case Gemini ever echoes it back in an error body.</summary>
-    private string Scrub(string body) => body.Replace(_apiKey, "***");
 }

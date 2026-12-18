@@ -28,24 +28,10 @@ public static class GeminiModels
             using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint + "?pageSize=1000" + (pageToken is null ? "" : "&pageToken=" + Uri.EscapeDataString(pageToken)));
             request.Headers.Add("x-goog-api-key", apiKey);
 
-            HttpResponseMessage response;
-            try
-            {
-                response = await http.SendAsync(request, ct).ConfigureAwait(false);
-            }
-            catch (HttpRequestException ex)
-            {
-                throw new GeminiException("Could not reach Gemini (proxy or network): " + ex.Message);
-            }
-            catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
-            {
-                throw new GeminiException("Could not reach Gemini (proxy or network): " + ex.Message);
-            }
-
-            using (response)
+            using (var response = await GeminiHttp.SendAsync(http, request, HttpCompletionOption.ResponseContentRead, ct).ConfigureAwait(false))
             {
                 var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode) throw GeminiError.FromResponse((int)response.StatusCode, Scrub(body, apiKey));
+                if (!response.IsSuccessStatusCode) throw GeminiError.FromResponse((int)response.StatusCode, GeminiHttp.Scrub(body, apiKey));
 
                 var json = JObject.Parse(body);
                 foreach (var model in (json["models"] as JArray ?? new JArray()).OfType<JObject>())
@@ -75,7 +61,4 @@ public static class GeminiModels
 
     private static IReadOnlyList<GeminiModel> Sorted(IEnumerable<GeminiModel> models) =>
         models.OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase).ToList();
-
-    /// <summary>Removes the API key, in case Gemini ever echoes it back in an error body.</summary>
-    private static string Scrub(string body, string apiKey) => body.Replace(apiKey, "***");
 }

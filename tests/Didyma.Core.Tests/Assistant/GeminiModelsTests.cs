@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Didyma.Core.Assistant.Gemini;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace Didyma.Core.Tests.Assistant;
@@ -98,6 +99,34 @@ public class GeminiModelsTests
         var error = await Assert.ThrowsAsync<GeminiException>(() => GeminiModels.ListAsync(http, ApiKey, CancellationToken.None));
 
         Assert.Equal("Gemini refused the key or the model: Permission denied", error.Message);
+    }
+
+    [Fact]
+    public async Task A_key_echoed_in_an_error_body_is_scrubbed()
+    {
+        var (http, handler) = NewClient();
+        var errorBody = new JObject { ["error"] = new JObject { ["code"] = 403, ["message"] = "Key " + ApiKey + " is invalid" } }.ToString(Newtonsoft.Json.Formatting.None);
+        handler.Enqueue(FakeHandler.Json(HttpStatusCode.Forbidden, errorBody));
+
+        var error = await Assert.ThrowsAsync<GeminiException>(() => GeminiModels.ListAsync(http, ApiKey, CancellationToken.None));
+
+        Assert.DoesNotContain(ApiKey, error.Message);
+        Assert.Contains("***", error.Message);
+    }
+
+    [Fact]
+    public void ForVoice_and_ForText_order_by_DisplayName_ignoring_case()
+    {
+        var models = new[]
+        {
+            new GeminiModel("gamma", "banana", new[] { "bidiGenerateContent", "generateContent" }),
+            new GeminiModel("alpha", "Cherry", new[] { "bidiGenerateContent", "generateContent" }),
+            new GeminiModel("beta", "apple", new[] { "bidiGenerateContent", "generateContent" }),
+        };
+
+        // Case-sensitive ordinal order would be "Cherry", "apple", "banana" (uppercase sorts first); ignoring case it is alphabetical.
+        Assert.Equal(new[] { "apple", "banana", "Cherry" }, GeminiModels.ForVoice(models).Select(m => m.DisplayName));
+        Assert.Equal(new[] { "apple", "banana", "Cherry" }, GeminiModels.ForText(models).Select(m => m.DisplayName));
     }
 
     private static (HttpClient Http, FakeHandler Handler) NewClient()

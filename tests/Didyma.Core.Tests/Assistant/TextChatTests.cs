@@ -192,6 +192,95 @@ public class TextChatTests
     }
 
     [Fact]
+    public async Task Cancelling_during_a_tool_invocation_leaves_no_dangling_functionCall_in_history()
+    {
+        var invokeStarted = new TaskCompletionSource<bool>();
+        var (chat, handler) = NewChat((_, _, toolCt) =>
+        {
+            invokeStarted.TrySetResult(true);
+            var tcs = new TaskCompletionSource<JObject>();
+            toolCt.Register(() => tcs.TrySetCanceled(toolCt));
+            return tcs.Task;
+        });
+        handler.Enqueue(FakeHandler.Sse("""{"candidates":[{"content":{"parts":[{"functionCall":{"name":"find_objects","id":"call-1","args":{}}}]}}]}"""));
+        using var cts = new CancellationTokenSource();
+
+        var send = chat.SendAsync("Hi", Array.Empty<(byte[], string)>(), _ => { }, cts.Token);
+        await invokeStarted.Task.WaitAsync(Wait);
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => send).WaitAsync(Wait);
+
+        // The functionCall round never completed: nothing from it belongs in history, so the next send is just the two user turns.
+        handler.Enqueue(FakeHandler.Sse("""{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""));
+        await chat.SendAsync("Hi again", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None);
+
+        var contents = (JArray)JObject.Parse(handler.Requests[1].Body)["contents"]!;
+        Assert.Equal(2, contents.Count);
+        Assert.Equal("Hi", (string?)contents[0]["parts"]![0]!["text"]);
+        Assert.Equal("Hi again", (string?)contents[1]["parts"]![0]!["text"]);
+        Assert.DoesNotContain(contents, c => ((JArray?)c["parts"])?.Any(p => p["functionCall"] is not null) == true);
+    }
+
+    [Fact]
+    public async Task A_promptFeedback_only_response_reports_the_block_reason_and_keeps_history_valid()
+    {
+        var (chat, handler) = NewChat();
+        handler.Enqueue(FakeHandler.Sse("""{"promptFeedback":{"blockReason":"SAFETY"}}"""));
+
+        var error = await Assert.ThrowsAsync<GeminiException>(() => chat.SendAsync("Hi", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None)).WaitAsync(Wait);
+        Assert.Equal("Gemini did not answer: SAFETY", error.Message);
+
+        // Nothing was added for the blocked round: the next send is just the two user turns.
+        handler.Enqueue(FakeHandler.Sse("""{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""));
+        await chat.SendAsync("Hi again", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None);
+
+        var contents = (JArray)JObject.Parse(handler.Requests[1].Body)["contents"]!;
+        Assert.Equal(2, contents.Count);
+        Assert.Equal("Hi", (string?)contents[0]["parts"]![0]!["text"]);
+        Assert.Equal("Hi again", (string?)contents[1]["parts"]![0]!["text"]);
+    }
+
+    [Fact]
+    public async Task A_candidate_with_a_block_finishReason_and_no_parts_reports_it()
+    {
+        var (chat, handler) = NewChat();
+        handler.Enqueue(FakeHandler.Sse("""{"candidates":[{"content":{},"finishReason":"SAFETY"}]}"""));
+
+        var error = await Assert.ThrowsAsync<GeminiException>(() => chat.SendAsync("Hi", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None)).WaitAsync(Wait);
+
+        Assert.Equal("Gemini did not answer: SAFETY", error.Message);
+    }
+
+    [Fact]
+    public async Task A_malformed_sse_payload_reports_an_unreadable_answer()
+    {
+        var (chat, handler) = NewChat();
+        handler.Enqueue(FakeHandler.Sse("{not json"));
+
+        var error = await Assert.ThrowsAsync<GeminiException>(() => chat.SendAsync("Hi", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None)).WaitAsync(Wait);
+        Assert.Equal("Gemini sent an unreadable answer", error.Message);
+
+        handler.Enqueue(FakeHandler.Sse("""{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""));
+        await chat.SendAsync("Hi again", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None);
+        var contents = (JArray)JObject.Parse(handler.Requests[1].Body)["contents"]!;
+        Assert.Equal(2, contents.Count);
+    }
+
+    [Fact]
+    public async Task A_key_echoed_in_an_error_body_is_scrubbed()
+    {
+        var (chat, handler) = NewChat();
+        var errorBody = new JObject { ["error"] = new JObject { ["code"] = 403, ["message"] = "Key " + ApiKey + " is invalid" } }.ToString(Newtonsoft.Json.Formatting.None);
+        handler.Enqueue(FakeHandler.Json(HttpStatusCode.Forbidden, errorBody));
+
+        var error = await Assert.ThrowsAsync<GeminiException>(() => chat.SendAsync("Hi", Array.Empty<(byte[], string)>(), _ => { }, CancellationToken.None)).WaitAsync(Wait);
+
+        Assert.DoesNotContain(ApiKey, error.Message);
+        Assert.Contains("***", error.Message);
+    }
+
+    [Fact]
     public async Task Cancelling_mid_stream_drops_the_partial_model_turn_and_keeps_the_user_turn()
     {
         var (chat, handler) = NewChat();
