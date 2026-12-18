@@ -65,11 +65,8 @@ public class LiveMessagesTests
     }
 
     [Fact]
-    public void ActivityStart_and_ActivityEnd_send_empty_markers()
-    {
-        Assert.True(JToken.DeepEquals(JObject.Parse(LiveMessages.ActivityStart()), JObject.Parse("""{"realtimeInput":{"activityStart":{}}}""")));
-        Assert.True(JToken.DeepEquals(JObject.Parse(LiveMessages.ActivityEnd()), JObject.Parse("""{"realtimeInput":{"activityEnd":{}}}""")));
-    }
+    public void AudioStreamEnd_marks_the_end_of_the_microphone_stream() =>
+        Assert.True(JToken.DeepEquals(JObject.Parse(LiveMessages.AudioStreamEnd()), JObject.Parse("""{"realtimeInput":{"audioStreamEnd":true}}""")));
 
     [Fact]
     public void Turns_sends_text_and_an_inline_image_part()

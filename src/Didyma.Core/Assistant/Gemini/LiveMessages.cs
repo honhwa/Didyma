@@ -37,7 +37,18 @@ public static class LiveMessages
             ["generationConfig"] = generationConfig,
             ["systemInstruction"] = new JObject { ["parts"] = new JArray(new JObject { ["text"] = config.SystemInstruction }) },
             ["tools"] = config.Tools,
-            ["realtimeInputConfig"] = new JObject { ["automaticActivityDetection"] = new JObject { ["disabled"] = true } },
+            // Gemini decides when the user has finished: a quiet office, so speech must be clear to start a turn (the
+            // assistant's own voice from a speaker should not), and 0.7 s of silence ends it.
+            ["realtimeInputConfig"] = new JObject
+            {
+                ["automaticActivityDetection"] = new JObject
+                {
+                    ["startOfSpeechSensitivity"] = "START_SENSITIVITY_LOW",
+                    ["endOfSpeechSensitivity"] = "END_SENSITIVITY_HIGH",
+                    ["prefixPaddingMs"] = 300,
+                    ["silenceDurationMs"] = 700,
+                },
+            },
             ["inputAudioTranscription"] = new JObject(),
             ["outputAudioTranscription"] = new JObject(),
             ["contextWindowCompression"] = new JObject { ["slidingWindow"] = new JObject() },
@@ -56,11 +67,8 @@ public static class LiveMessages
             },
         }.ToString(Formatting.None);
 
-    /// <summary>Marks the start of the user's speech; automatic activity detection is disabled, so the client must send this itself.</summary>
-    public static string ActivityStart() => new JObject { ["realtimeInput"] = new JObject { ["activityStart"] = new JObject() } }.ToString(Formatting.None);
-
-    /// <summary>Marks the end of the user's speech.</summary>
-    public static string ActivityEnd() => new JObject { ["realtimeInput"] = new JObject { ["activityEnd"] = new JObject() } }.ToString(Formatting.None);
+    /// <summary>The microphone closed: Gemini takes what it heard so far as the end of the user's speech.</summary>
+    public static string AudioStreamEnd() => new JObject { ["realtimeInput"] = new JObject { ["audioStreamEnd"] = true } }.ToString(Formatting.None);
 
     /// <summary>Text or image turns sent as client content, such as context replayed before the live conversation starts.</summary>
     public static string Turns(IEnumerable<ContextTurn> turns, bool turnComplete)

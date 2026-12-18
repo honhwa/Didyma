@@ -55,20 +55,19 @@ public class LiveSessionTests
     }
 
     [Fact]
-    public async Task Talking_sends_activity_start_audio_and_activity_end()
+    public async Task Talking_sends_audio_then_the_end_of_the_stream()
     {
         var server = new Server();
         using var session = server.Session();
         await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
 
-        await session.BeginTalkAsync();
         await session.SendAudioAsync(new byte[] { 1, 2 });
-        await session.EndTalkAsync();
+        await session.EndAudioAsync();
 
         var sent = server.Socket(0).Sent.Skip(1).Select(JObject.Parse).ToArray();
-        Assert.NotNull(sent[0]["realtimeInput"]?["activityStart"]);
-        Assert.Equal("AQI=", (string?)sent[1]["realtimeInput"]?["audio"]?["data"]);
-        Assert.NotNull(sent[2]["realtimeInput"]?["activityEnd"]);
+        Assert.Equal(2, sent.Length); // Gemini detects the start and end of speech itself: no activity markers
+        Assert.Equal("AQI=", (string?)sent[0]["realtimeInput"]?["audio"]?["data"]);
+        Assert.True((bool?)sent[1]["realtimeInput"]?["audioStreamEnd"]);
     }
 
     [Fact]
@@ -223,27 +222,21 @@ public class LiveSessionTests
     }
 
     [Fact]
-    public async Task Talking_through_a_reconnect_restarts_the_activity_on_the_new_socket()
+    public async Task Audio_after_a_reconnect_goes_to_the_new_socket_after_its_setup()
     {
         var server = new Server();
         using var session = server.Session();
         await session.StartAsync(CancellationToken.None).WaitAsync(Wait);
 
-        await session.BeginTalkAsync();
+        await session.SendAudioAsync(new byte[] { 1 });
         server.Socket(0).CloseFromServer();
         await Until(() => server.Socket(0).ClosedByClient);
         await session.SendAudioAsync(new byte[] { 1, 2 });
 
         var sent = server.Socket(1).Sent.Select(JObject.Parse).ToArray();
+        Assert.Equal(2, sent.Length);
         Assert.NotNull(sent[0]["setup"]);
-        Assert.NotNull(sent[1]["realtimeInput"]?["activityStart"]);
-        Assert.NotNull(sent[2]["realtimeInput"]?["audio"]);
-
-        await session.EndTalkAsync();
-        server.Socket(1).CloseFromServer();
-        await Until(() => server.Socket(1).ClosedByClient);
-
-        Assert.Single(server.Socket(2).Sent); // only the setup: the user is no longer talking
+        Assert.Equal("AQI=", (string?)sent[1]["realtimeInput"]?["audio"]?["data"]);
     }
 
     [Fact]
@@ -280,7 +273,7 @@ public class LiveSessionTests
         await Until(() => server.Socket(1).State == WebSocketState.Aborted && server.Socket(0).ClosedByClient);
         Assert.False(session.IsOpen);
         Assert.Empty(errors); // disposed, not disconnected
-        await Assert.ThrowsAsync<InvalidOperationException>(() => session.BeginTalkAsync()).WaitAsync(Wait);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.EndAudioAsync()).WaitAsync(Wait);
     }
 
     [Fact]
@@ -311,8 +304,8 @@ public class LiveSessionTests
         await Until(() => server.Count == 2 && first.ClosedByClient);
 
         Assert.Equal("handle-1", (string?)JObject.Parse(server.Socket(1).Sent[0])["setup"]?["sessionResumption"]?["handle"]);
-        await session.BeginTalkAsync();
-        Assert.NotNull(JObject.Parse(server.Socket(1).Sent.Last())["realtimeInput"]?["activityStart"]);
+        await session.EndAudioAsync();
+        Assert.NotNull(JObject.Parse(server.Socket(1).Sent.Last())["realtimeInput"]?["audioStreamEnd"]);
         Assert.True(session.IsOpen);
     }
 
@@ -430,7 +423,7 @@ public class LiveSessionTests
         await Until(() => errors.Contains("Disconnected"));
 
         Assert.False(session.IsOpen);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => session.BeginTalkAsync()).WaitAsync(Wait);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => session.EndAudioAsync()).WaitAsync(Wait);
     }
 
     [Fact]

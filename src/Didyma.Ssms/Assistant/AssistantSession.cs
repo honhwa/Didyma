@@ -105,8 +105,7 @@ internal sealed class AssistantSession : IDisposable
     private AssistantToolbox _toolbox;
     private int _generation; // bumped by a new conversation: work posted for an older one is dropped
     private ConversationEntry? _voiceUser, _voiceAnswer, _typedAnswer;
-    private bool _heard; // the talk under way was transcribed into words
-    private bool _replyOnWords; // a talk stopped before its words were transcribed: they count as the reply when they come
+    private readonly UtteranceTracker _utterances = new(); // where the user's spoken turns begin
     private TextChat? _text;
     private string? _textKey;
     private AssistantDataLevel _highest; // the highest data level the tools were read at since both models last started afresh; under _levelGate
@@ -124,12 +123,14 @@ internal sealed class AssistantSession : IDisposable
         };
         _voice.Heard += text =>
         {
-            _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
-            if (string.IsNullOrWhiteSpace(text)) return;
-            _heard = true;
-            if (!_replyOnWords) return;
-            _replyOnWords = false; // the words of a talk already stopped came in: now it is a reply
-            _toolbox.UserTurn();
+            if (_utterances.Heard(text))
+            {
+                _toolbox.UserTurn(); // one utterance, one reply: a run proposed before it may run now
+                _voiceUser = Done(_voiceUser);
+                _voiceAnswer = Done(_voiceAnswer);
+            }
+
+            if (_voiceUser is not null || !string.IsNullOrWhiteSpace(text)) _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
         };
         _voice.Said += text =>
         {
@@ -138,6 +139,7 @@ internal sealed class AssistantSession : IDisposable
         };
         _voice.AnswerEnded += () =>
         {
+            _utterances.AnswerEnded();
             if (_voiceUser is not null) _voiceUser.Streaming = false;
             _voiceAnswer = Done(_voiceAnswer);
         };
@@ -158,7 +160,7 @@ internal sealed class AssistantSession : IDisposable
 
     public SessionState State { get; private set; }
 
-    /// <summary>The microphone is on: the user pressed talk and has not pressed it again.</summary>
+    /// <summary>Voice mode is on: the microphone stays open and Gemini answers whenever the user pauses.</summary>
     public bool Listening => _voice.Listening;
 
     /// <summary>A typed message is being answered; the next waits for it.</summary>
@@ -167,8 +169,9 @@ internal sealed class AssistantSession : IDisposable
     public IReadOnlyList<ConversationEntry> Entries => _entries;
 
     /// <summary>
-    /// Starts listening (opening the voice session if needed), or stops and sends what was said. Pictures given at the
-    /// start become a user turn the voice session gets before the user's words.
+    /// Turns voice mode on (opening the voice session if needed) or off. While it is on, Gemini decides when the user
+    /// has finished, answers without another key press, and stops when the user speaks over it. Pictures given when it
+    /// turns on become a user turn the voice session gets before the user's words.
     /// </summary>
     public void ToggleTalk(IReadOnlyList<(byte[] Data, string Mime)>? pictures = null)
     {
@@ -177,17 +180,6 @@ internal sealed class AssistantSession : IDisposable
         {
             StartFreshIfLevelWentDown();
             if (pictures is { Count: > 0 }) Add(new ConversationEntry(EntryKind.User, "", pictures));
-            _voiceUser = Done(_voiceUser);
-            _voiceAnswer = Done(_voiceAnswer);
-            _heard = _replyOnWords = false;
-        }
-        else if (_heard)
-        {
-            _toolbox.UserTurn(); // the user's words go now: a run proposed before them may run
-        }
-        else
-        {
-            _replyOnWords = true; // silence is no reply; words transcribed after the stop still are
         }
 
         _voice.Toggle();
@@ -580,9 +572,10 @@ internal sealed class AssistantSession : IDisposable
 
     private void Refresh()
     {
+        // In voice mode the microphone stays open while the assistant speaks: then it says Speaking.
         State = _voice.Connecting ? SessionState.Connecting
-            : _voice.Listening ? SessionState.Listening
             : _voice.Speaking ? SessionState.Speaking
+            : _voice.Listening ? SessionState.Listening
             : _voice.IsOpen ? SessionState.Live
             : SessionState.Off;
         StateChanged?.Invoke();

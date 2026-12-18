@@ -15,9 +15,10 @@ using TaskScheduler = System.Threading.Tasks.TaskScheduler;
 namespace Didyma.Ssms.Assistant;
 
 /// <summary>
-/// The voice half of an Assistant conversation: push-to-talk from the default microphone into a Gemini Live
-/// session, its spoken answers through the default speaker, and the session's life (opened on the first talk,
-/// closed after 10 minutes without input, resumed within 2 hours from its last handle). Public members are
+/// The voice half of an Assistant conversation: voice mode streams the default microphone into a Gemini Live
+/// session, which decides when the user has finished and answers through the default speaker; speaking over an
+/// answer interrupts it. Also the session's life: opened when voice mode first turns on, closed after 10 minutes
+/// without input (voice mode turns off then too), resumed within 2 hours from its last handle. Public members are
 /// called on the UI thread and raise their events there; the devices and the network are used off it.
 /// </summary>
 internal sealed class AssistantVoice : IDisposable
@@ -65,6 +66,9 @@ internal sealed class AssistantVoice : IDisposable
     /// <summary>More of the assistant's spoken words.</summary>
     public event Action<string>? Said;
 
+    /// <summary>The model is answering: its voice arrives (its words follow, transcribed behind it).</summary>
+    public event Action? Answering;
+
     /// <summary>The spoken answer ended or was interrupted.</summary>
     public event Action? AnswerEnded;
 
@@ -76,7 +80,7 @@ internal sealed class AssistantVoice : IDisposable
     /// <summary>The microphone's level (0–1) every 100 ms while listening, and 0 when it stops.</summary>
     public event Action<double>? LevelChanged;
 
-    /// <summary>The microphone is on: the user pressed talk and has not pressed it again.</summary>
+    /// <summary>Voice mode is on: the microphone streams to the session until the user turns it off.</summary>
     public bool Listening => _talk is not null;
 
     public bool Connecting => _opening is not null;
@@ -85,11 +89,18 @@ internal sealed class AssistantVoice : IDisposable
 
     public bool IsOpen => _live?.IsOpen == true;
 
-    /// <summary>Starts listening (opening the session if needed), or stops and sends what was said.</summary>
+    /// <summary>Turns voice mode on (opening the session if needed) or off.</summary>
     public void Toggle()
     {
         if (Listening) StopTalk();
         else StartTalk();
+    }
+
+    /// <summary>Adds <paramref name="text"/> to the open session's context as a user turn it does not answer; nothing when no session is open.</summary>
+    public void SendContext(string text)
+    {
+        if (_live is not { IsOpen: true } live) return; // a session opened later is set up with the newest context
+        lock (_gate) ChainLocked(() => live.SendTurnsAsync(new[] { new ContextTurn("user", text) }, turnComplete: false));
     }
 
     /// <summary>Stops the spoken answer at once; its words still show.</summary>
@@ -151,7 +162,6 @@ internal sealed class AssistantVoice : IDisposable
                 var turns = _unseenTurns();
                 await TaskScheduler.Default;
                 if (turns.Count > 0) await live.SendTurnsAsync(turns, turnComplete: false).ConfigureAwait(false);
-                await live.BeginTalkAsync().ConfigureAwait(false);
             });
         }
 
@@ -171,7 +181,7 @@ internal sealed class AssistantVoice : IDisposable
             talk.Ended = true;
             mic = talk.Mic;
             talk.Mic = null;
-            ChainLocked(() => talk.Live?.EndTalkAsync() ?? Task.CompletedTask);
+            ChainLocked(() => talk.Live?.EndAudioAsync() ?? Task.CompletedTask);
         }
 
         if (mic is not null) _ = Task.Run(mic.Dispose);
@@ -361,13 +371,15 @@ internal sealed class AssistantVoice : IDisposable
                 _handleTime = DateTime.UtcNow;
                 break;
             case InputText input:
+                if (!string.IsNullOrWhiteSpace(input.Text)) Touch(); // speech is input: voice mode stays on
                 Heard?.Invoke(input.Text);
                 break;
             case OutputText output:
                 Said?.Invoke(output.Text);
                 break;
             case AudioOut:
-                if (_speaking || _dropAudio || Listening || !UserSettings.Current.AssistantSpeak) break;
+                if (!_dropAudio) Answering?.Invoke();
+                if (_speaking || _dropAudio || !UserSettings.Current.AssistantSpeak) break;
                 _speaking = true;
                 _playback.Start();
                 StateChanged?.Invoke();
@@ -453,7 +465,13 @@ internal sealed class AssistantVoice : IDisposable
 
     private void OnIdle()
     {
-        if (Listening || _speaking || _opening is not null) return; // asks again in 10 minutes
+        if (_speaking || _opening is not null) return; // asks again in 10 minutes
+        if (Listening)
+        {
+            StopTalk();
+            Failed?.Invoke("Voice mode turned off after 10 minutes without speech.", false);
+        }
+
         CloseLive();
     }
 
@@ -476,6 +494,7 @@ internal sealed class AssistantVoice : IDisposable
         }
 
         if (speaker is not null) _ = Task.Run(speaker.Dispose);
+        AnswerEnded?.Invoke(); // an answer under way never ends now; the next words start a new turn
         StateChanged?.Invoke();
     }
 
@@ -499,7 +518,7 @@ internal sealed class AssistantVoice : IDisposable
         }
     }
 
-    /// <summary>One press-to-talk turn: its microphone and the session its audio goes to. Guarded by <see cref="_gate"/>.</summary>
+    /// <summary>One stretch of voice mode: its microphone and the session its audio goes to. Guarded by <see cref="_gate"/>.</summary>
     private sealed class Talk
     {
         public LiveSession? Live;

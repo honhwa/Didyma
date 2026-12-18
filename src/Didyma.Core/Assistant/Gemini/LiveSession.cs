@@ -11,7 +11,7 @@ using Newtonsoft.Json.Linq;
 namespace Didyma.Core.Assistant.Gemini;
 
 /// <summary>
-/// One Gemini Live (BidiGenerateContent) WebSocket session: setup, push-to-talk audio, context turns, tool calls
+/// One Gemini Live (BidiGenerateContent) WebSocket session: setup, streamed microphone audio, context turns, tool calls
 /// answered as each completes, and a reconnect with the last resumption handle when the connection goes away.
 /// Server messages are read on a background task; sends are serialized.
 /// </summary>
@@ -38,7 +38,6 @@ public sealed class LiveSession : IDisposable
     private int _generations; // connections made so far; incremented under the send lock
     private volatile int _current; // the connection whose events are handled: the last one to complete its setup
     private volatile bool _open;
-    private bool _talking; // between BeginTalkAsync and EndTalkAsync; used under the send lock
     private int _started;
     private int _disposed;
 
@@ -96,14 +95,11 @@ public sealed class LiveSession : IDisposable
         }
     }
 
-    /// <summary>Marks the start of the user's speech (push-to-talk pressed); a reconnect before <see cref="EndTalkAsync"/> marks it again on the new connection.</summary>
-    public Task BeginTalkAsync() => SendAsync(LiveMessages.ActivityStart(), talking: true);
-
-    /// <summary>Sends a chunk of 16 kHz mono 16-bit PCM audio.</summary>
+    /// <summary>Sends a chunk of 16 kHz mono 16-bit PCM audio; Gemini detects where the user's speech starts and ends.</summary>
     public Task SendAudioAsync(byte[] pcm) => SendAsync(LiveMessages.Audio(pcm));
 
-    /// <summary>Marks the end of the user's speech (push-to-talk released).</summary>
-    public Task EndTalkAsync() => SendAsync(LiveMessages.ActivityEnd(), talking: false);
+    /// <summary>Says the microphone closed, so what was heard so far ends the user's speech.</summary>
+    public Task EndAudioAsync() => SendAsync(LiveMessages.AudioStreamEnd());
 
     /// <summary>Sends text or image turns, such as context replayed before the conversation starts.</summary>
     public Task SendTurnsAsync(IReadOnlyList<ContextTurn> turns, bool turnComplete) => SendAsync(LiveMessages.Turns(turns, turnComplete));
@@ -132,18 +128,16 @@ public sealed class LiveSession : IDisposable
     }
 
     /// <summary>Sends one message; waits for a reconnect in progress (bounded by its setup timeout).</summary>
-    /// <param name="talking">Whether the user is talking once this message is sent, so a reconnect can mark the activity again.</param>
     /// <param name="expected">When given, nothing is sent unless this is still the session's connection.</param>
     /// <param name="drop">Once cancelled, nothing is sent.</param>
     /// <exception cref="InvalidOperationException">The session is not open, or its connection just failed (message "Disconnected").</exception>
-    private async Task SendAsync(string json, bool? talking = null, WebSocket? expected = null, CancellationToken drop = default)
+    private async Task SendAsync(string json, WebSocket? expected = null, CancellationToken drop = default)
     {
         await _sendLock.WaitAsync().ConfigureAwait(false);
         try
         {
             if ((expected is not null && _socket != expected) || drop.IsCancellationRequested) return;
             if (!IsOpen) throw new InvalidOperationException("The live session is not open.");
-            if (talking is { } value) _talking = value;
             await _socket!.SendAsync(Utf8(json), WebSocketMessageType.Text, true, _stop.Token).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is WebSocketException or ObjectDisposedException)
@@ -326,13 +320,7 @@ public sealed class LiveSession : IDisposable
             // Already replaced (a goAway, then the close that follows it), not yet set up, or the session is over.
             if (!IsOpen || _socket != from) return;
             failed = !CountReconnect();
-            if (!failed)
-            {
-                await ConnectAsync(_handle, CancellationToken.None).ConfigureAwait(false);
-
-                // Still under the lock, so the new connection hears the activity start before any further audio.
-                if (_talking) await _socket!.SendAsync(Utf8(LiveMessages.ActivityStart()), WebSocketMessageType.Text, true, _stop.Token).ConfigureAwait(false);
-            }
+            if (!failed) await ConnectAsync(_handle, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception)
         {

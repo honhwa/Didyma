@@ -24,7 +24,12 @@
       }
     ],
     "realtimeInputConfig": {
-      "automaticActivityDetection": { "disabled": true }
+      "automaticActivityDetection": {
+        "startOfSpeechSensitivity": "START_SENSITIVITY_LOW",
+        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
+        "prefixPaddingMs": 300,
+        "silenceDurationMs": 700
+      }
     },
     "inputAudioTranscription": {},
     "outputAudioTranscription": {},

@@ -68,7 +68,7 @@ public sealed class AssistantWindow : ToolWindowPane
 /// <summary>
 /// The Assistant's face: a header with the voice session's state, the query window it acts on, the models and a
 /// mute toggle; the conversation; and an input box with the mic. Enter sends, Shift+Enter starts a new line,
-/// Ctrl+V or a drop attaches a picture, Esc stops talking or speaking.
+/// Ctrl+V or a drop attaches a picture, Esc turns voice mode off and stops speaking.
 /// </summary>
 internal sealed class AssistantControl : UserControl
 {
@@ -92,6 +92,7 @@ internal sealed class AssistantControl : UserControl
     private const string SpeakerGlyph = "M2,6 H5 L9,2.5 V13.5 L5,10 H2 Z";
     private const string WavesGlyph = "M11,5.5 Q13,8 11,10.5 M12.8,3.5 Q16,8 12.8,12.5";
     private const string MutedGlyph = "M11.5,6 L15.5,10 M15.5,6 L11.5,10";
+    private const string TalkTip = "Talk (Ctrl+Alt+Space): voice mode, the assistant answers when you pause";
 
     private readonly ConversationView _view;
     private readonly Ellipse _dot = new() { Width = 8, Height = 8, StrokeThickness = 1.2, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 7, 0) };
@@ -125,7 +126,7 @@ internal sealed class AssistantControl : UserControl
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
         // Lets the warning icon follow a dark theme instead of staying dark.
         SetResourceReference(ImageThemingUtilities.ImageBackgroundColorProperty, EnvironmentColors.ToolWindowBackgroundColorKey);
-        _mic = new Button { Template = Bare, Content = MicFace(), Cursor = Cursors.Hand, ToolTip = "Talk (Ctrl+Alt+Space); press again to send", VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 5, 3) };
+        _mic = new Button { Template = Bare, Content = MicFace(), Cursor = Cursors.Hand, ToolTip = TalkTip, VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 0, 5, 3) };
         AutomationProperties.SetName(_mic, "Talk");
         _mic.Click += (_, _) => ToggleTalk();
 
@@ -375,7 +376,7 @@ internal sealed class AssistantControl : UserControl
             }
         }
 
-        _mic.ToolTip = listening ? "Stop and send (Ctrl+Alt+Space or Esc)" : "Talk (Ctrl+Alt+Space); press again to send";
+        _mic.ToolTip = listening ? "Voice mode is on: just talk, and pause when you are done. Press again (Ctrl+Alt+Space) or Esc to turn it off" : TalkTip;
         ShowThinking();
     }
 
@@ -391,7 +392,7 @@ internal sealed class AssistantControl : UserControl
     /// <summary>The ring grows with the voice: the square root lifts quiet speech, which sits around 0.02–0.1.</summary>
     private void ShowLevel(double level)
     {
-        if (!Session.Listening) return;
+        if (!Session.Listening || Session.State == SessionState.Speaking) return; // the ring pulses with the answer then
         var size = 1 + Math.Min(1, Math.Sqrt(level) * 2.2) * 0.4;
         var scale = (ScaleTransform)_ring.RenderTransform;
         var grow = new DoubleAnimation(size, TimeSpan.FromMilliseconds(90));
@@ -456,10 +457,9 @@ internal sealed class AssistantControl : UserControl
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (e.Key != Key.Escape) return;
+        if (e.Key != Key.Escape || !(Session.Listening || Session.State == SessionState.Speaking)) return;
         if (Session.Listening) Session.ToggleTalk();
-        else if (Session.State == SessionState.Speaking) Session.StopSpeaking();
-        else return;
+        Session.StopSpeaking();
         e.Handled = true;
     }
 
