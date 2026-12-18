@@ -32,6 +32,8 @@
   <ItemGroup>
     <Reference Include="System.ComponentModel.Composition" />
     <Reference Include="System.Design" />
+    <!-- ProtectedData (DPAPI) for the assistant's API key. -->
+    <Reference Include="System.Security" />
     <!-- The results grid is WinForms; the bar under it is WPF in an ElementHost. -->
     <Reference Include="System.Windows.Forms" />
     <Reference Include="WindowsFormsIntegration" />
