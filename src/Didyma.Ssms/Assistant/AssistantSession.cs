@@ -4,20 +4,17 @@ using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
-using System.Net.WebSockets;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
 using Didyma.Core.Assistant;
 using Didyma.Core.Assistant.Gemini;
 using Didyma.Ssms.Options;
-using Didyma.Ssms.Pocket;
 using Microsoft.VisualStudio.ComponentModelHost;
 using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Text;
 using Microsoft.VisualStudio.Text.Operations;
-using Microsoft.VisualStudio.Threading;
 using Newtonsoft.Json.Linq;
-using TaskScheduler = System.Threading.Tasks.TaskScheduler;
 
 namespace Didyma.Ssms.Assistant;
 
@@ -68,11 +65,17 @@ internal sealed class ConversationEntry
     /// <summary>The card's write was undone.</summary>
     public bool Undone { get; set; }
 
+    /// <summary>The window changed after the card's write, so Undo is shown disabled.</summary>
+    public bool UndoStale { get; set; }
+
     /// <summary>An error entry that offers the Settings button.</summary>
     public bool OffersSettings { get; set; }
 
-    /// <summary>The card's write as the editor's undo history holds it; null when it cannot be undone from here.</summary>
-    internal (ITextUndoHistory History, ITextUndoTransaction Edit)? UndoEdit { get; set; }
+    /// <summary>
+    /// The written window's buffer, its undo history and the buffer version right after the write; null when the
+    /// write cannot be undone from here (or no longer can).
+    /// </summary>
+    internal (ITextBuffer Buffer, ITextUndoHistory History, int Version)? UndoEdit { get; set; }
 
     internal bool SeenByLive { get; set; }
 
@@ -80,15 +83,15 @@ internal sealed class ConversationEntry
 }
 
 /// <summary>
-/// One Assistant window's conversation. Typed messages and pictures go to the Gemini text model, talk goes to a
-/// Gemini Live session, and both act on the active query window through one toolbox. Each model is given the
-/// turns of the other before its next turn. Public members are called on the UI thread and raise their events
-/// there; the network, the audio devices and the key file are used off it.
+/// One Assistant window's conversation. Typed messages and pictures go to the Gemini text model, talk goes to
+/// <see cref="AssistantVoice"/>, and both act on the active query window through one toolbox. Each model is given
+/// the turns of the other before its next turn. Public members are called on the UI thread and raise their events
+/// there; the network and the key file are used off it.
 /// </summary>
 internal sealed class AssistantSession : IDisposable
 {
+    public const string NoKeyMessage = "Add your Gemini API key in Settings to use the assistant.";
     private const int RecentTurns = 20;
-    private static readonly TimeSpan IdleClose = TimeSpan.FromMinutes(10), HandleLife = TimeSpan.FromHours(2);
 
     // One client for every window, as HttpClient is meant to be used, through the system proxy (R3).
     private static readonly Lazy<HttpClient> s_http = new(() =>
@@ -100,33 +103,29 @@ internal sealed class AssistantSession : IDisposable
     private readonly Dispatcher _ui = Dispatcher.CurrentDispatcher;
     private readonly IAssistantHost _host = new SsmsAssistantHost();
     private readonly List<ConversationEntry> _entries = new();
-    private readonly DispatcherTimer _idle = new() { Interval = IdleClose };
-    private readonly DispatcherTimer _playback = new() { Interval = TimeSpan.FromMilliseconds(200) };
-    private readonly object _gate = new(); // the send chain, and each talk's microphone and session
-    private readonly object _speakerGate = new();
-    private Task _chain = Task.CompletedTask; // voice sends, strictly in the order they were made
+    private readonly AssistantVoice _voice;
     private CancellationTokenSource _conversation = new(); // cancelled, never disposed, so its tokens stay usable
     private AssistantToolbox _toolbox;
     private int _generation; // bumped by a new conversation: work posted for an older one is dropped
-    private LiveSession? _live;
-    private Task<LiveSession?>? _opening;
-    private string? _handle;
-    private DateTime _handleTime;
-    private Talk? _talk;
-    private WaveOut? _speaker;
-    private bool _speakerBroken;
-    private volatile bool _dropAudio; // the rest of an answer the user cut off
-    private volatile bool _turnDone = true; // no spoken answer is streaming in; both set on the receive thread
-    private bool _speaking;
     private ConversationEntry? _voiceUser, _voiceAnswer, _typedAnswer;
     private TextChat? _text;
     private string? _textKey;
 
     public AssistantSession()
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         _toolbox = NewToolbox();
-        _idle.Tick += (_, _) => OnIdle();
-        _playback.Tick += (_, _) => OnPlayback();
+        _voice = new AssistantVoice(PrepareVoice, () => UnseenTurns(live: true));
+        _voice.FreshSession += () =>
+        {
+            foreach (var entry in _entries) entry.SeenByLive = false; // a new session has heard none of the conversation
+        };
+        _voice.Heard += text => _voiceUser = Append(_voiceUser, text, live: true, EntryKind.User);
+        _voice.Said += text => _voiceAnswer = Append(_voiceAnswer, text, live: true);
+        _voice.AnswerEnded += () => _voiceAnswer = null;
+        _voice.Failed += Fail;
+        _voice.StateChanged += Refresh;
+        _voice.LevelChanged += level => LevelChanged?.Invoke(level);
     }
 
     public event Action<ConversationEntry>? EntryAdded;
@@ -142,7 +141,7 @@ internal sealed class AssistantSession : IDisposable
     public SessionState State { get; private set; }
 
     /// <summary>The microphone is on: the user pressed talk and has not pressed it again.</summary>
-    public bool Listening => _talk is not null;
+    public bool Listening => _voice.Listening;
 
     /// <summary>A typed message is being answered; the next waits for it.</summary>
     public bool Busy { get; private set; }
@@ -152,22 +151,17 @@ internal sealed class AssistantSession : IDisposable
     /// <summary>Starts listening (opening the voice session if needed), or stops and sends what was said.</summary>
     public void ToggleTalk()
     {
-        if (Listening) StopTalk();
-        else StartTalk();
+        if (!_voice.Listening)
+        {
+            _toolbox.UserTurn();
+            _voiceUser = _voiceAnswer = null;
+        }
+
+        _voice.Toggle();
     }
 
     /// <summary>Stops the spoken answer at once; its words still show.</summary>
-    public void StopSpeaking()
-    {
-        if (!_turnDone) _dropAudio = true;
-        _ = Task.Run(() =>
-        {
-            lock (_speakerGate) _speaker?.Flush();
-        });
-        _speaking = false;
-        _playback.Stop();
-        Refresh();
-    }
+    public void StopSpeaking() => _voice.StopSpeaking();
 
     /// <summary>Sends a typed message and its pictures to the text model and streams the answer in.</summary>
     public async Task SendTextAsync(string text, IReadOnlyList<(byte[] Data, string Mime)> images)
@@ -179,7 +173,7 @@ internal sealed class AssistantSession : IDisposable
         _toolbox.UserTurn();
         _typedAnswer = null;
         Busy = true;
-        Touch();
+        _voice.Touch();
         Refresh();
 
         var key = await Task.Run(AssistantKey.Load);
@@ -188,7 +182,7 @@ internal sealed class AssistantSession : IDisposable
         if (key is null)
         {
             Busy = false;
-            AddNoKey();
+            Fail(NoKeyMessage, settings: true);
             Refresh();
             return;
         }
@@ -207,7 +201,7 @@ internal sealed class AssistantSession : IDisposable
         string? error = null;
         try
         {
-            await Task.Run(() => chat.SendAsync(text, images, delta => Post(() =>
+            await Task.Run(() => chat.SendAsync(text, images, delta => _ui.Post(() =>
             {
                 if (generation == _generation) _typedAnswer = Append(_typedAnswer, delta, live: false);
             }), ct));
@@ -227,7 +221,7 @@ internal sealed class AssistantSession : IDisposable
         }
 
         // Posted, so it lands after the answer's last streamed words.
-        Post(() =>
+        _ui.Post(() =>
         {
             if (generation != _generation) return;
             _typedAnswer = null;
@@ -240,11 +234,8 @@ internal sealed class AssistantSession : IDisposable
     /// <summary>Sends pictures to the open voice session as a user turn; false when none is open (they wait for the next typed message).</summary>
     public bool SendImagesToVoice(IReadOnlyList<(byte[] Data, string Mime)> images)
     {
-        if (_live is not { IsOpen: true } live) return false;
+        if (!_voice.SendImages(images.Select(i => new ContextTurn("user", "", i.Data, i.Mime)).ToList())) return false;
         Add(new ConversationEntry(EntryKind.User, "", images) { SeenByLive = true });
-        var turns = images.Select(i => new ContextTurn("user", "", i.Data, i.Mime)).ToList();
-        lock (_gate) ChainLocked(() => live.SendTurnsAsync(turns, turnComplete: false));
-        Touch();
         return true;
     }
 
@@ -261,7 +252,7 @@ internal sealed class AssistantSession : IDisposable
         {
             var result = await InvokeToolAsync(toolbox, generation, "run_pending", new JObject(), ct).ConfigureAwait(false);
             if ((string?)result["error"] is not { } error) return;
-            Post(() =>
+            _ui.Post(() =>
             {
                 if (generation != _generation || !card.Running) return;
                 card.Running = false;
@@ -280,26 +271,27 @@ internal sealed class AssistantSession : IDisposable
         _toolbox.CancelPending();
     }
 
-    /// <summary>A card's Undo: takes the write back out of the editor, if nothing was typed there since.</summary>
+    /// <summary>A card's Undo: takes the write back out of its own window, only while that window is exactly as the write left it.</summary>
     public void Undo(ConversationEntry card)
     {
-        if (card.UndoEdit is not { } undo) return;
-        var (history, edit) = undo;
-        card.UndoEdit = null;
+        if (card.UndoEdit is not { } undo || card.Undone) return;
+        var (buffer, history, version) = undo;
+        if (buffer.CurrentSnapshot.Version.VersionNumber != version || !history.CanUndo)
+        {
+            card.UndoEdit = null;
+            card.UndoStale = true;
+            Updated(card);
+            return;
+        }
+
+        card.Undone = true; // before the undo, whose buffer change would otherwise mark the card stale
         try
         {
-            if (history.State == TextUndoHistoryState.Idle && ReferenceEquals(history.UndoStack.FirstOrDefault(), edit))
-            {
-                history.Undo(1);
-                card.Undone = true;
-            }
-            else
-            {
-                card.Detail = "The editor changed since; undo there with Ctrl+Z.";
-            }
+            history.Undo(1);
         }
         catch (InvalidOperationException ex)
         {
+            card.Undone = false;
             card.Detail = "Could not undo: " + ex.Message;
         }
 
@@ -309,13 +301,11 @@ internal sealed class AssistantSession : IDisposable
     /// <summary>Forgets the conversation: both models start afresh and the voice session closes.</summary>
     public void NewConversation()
     {
-        StopTalk();
+        ThreadHelper.ThrowIfNotOnUIThread();
+        _voice.Reset();
         _generation++;
         _conversation.Cancel();
         _conversation = new CancellationTokenSource();
-        _opening = null;
-        CloseLive();
-        _handle = null; // a new conversation must not resume the old one's context
         _text = null;
         _textKey = null;
         _toolbox = NewToolbox();
@@ -327,370 +317,45 @@ internal sealed class AssistantSession : IDisposable
 
     public void Dispose()
     {
-        StopTalk();
         _generation++;
         _conversation.Cancel();
-        CloseLive();
-    }
-
-    private AssistantToolbox NewToolbox()
-    {
-        var toolbox = new AssistantToolbox(_host, () => UserSettings.Current.AssistantOptions);
-        var generation = _generation;
-        toolbox.ActionTaken += action => Post(() =>
-        {
-            if (generation == _generation) OnAction(action);
-        });
-        return toolbox;
-    }
-
-    private void StartTalk()
-    {
-        var talk = new Talk();
-        _talk = talk;
-        _voiceUser = _voiceAnswer = null;
-        if (_speaking || !_turnDone) StopSpeaking(); // barge-in
-        _toolbox.UserTurn();
-        var opening = OpenLiveAsync();
-        lock (_gate)
-        {
-            ChainLocked(async () =>
-            {
-#pragma warning disable VSTHRD003 // a Task.Run task, awaited on the thread pool: nothing waits for the UI thread
-                var live = await opening.ConfigureAwait(false);
-#pragma warning restore VSTHRD003
-                if (live is null) return;
-                talk.Live = live;
-                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                var turns = UnseenTurns(live: true);
-                await TaskScheduler.Default;
-                if (turns.Count > 0) await live.SendTurnsAsync(turns, turnComplete: false).ConfigureAwait(false);
-                await live.BeginTalkAsync().ConfigureAwait(false);
-            });
-        }
-
-        // The microphone opens while the session connects; what is said meanwhile waits in the chain.
-        _ = Task.Run(() => OpenMic(talk));
-        Touch();
-        Refresh();
-    }
-
-    private void StopTalk()
-    {
-        if (_talk is not { } talk) return;
-        _talk = null;
-        WaveIn? mic;
-        lock (_gate)
-        {
-            talk.Ended = true;
-            mic = talk.Mic;
-            talk.Mic = null;
-            ChainLocked(() => talk.Live?.EndTalkAsync() ?? Task.CompletedTask);
-        }
-
-        if (mic is not null) _ = Task.Run(mic.Dispose);
-        LevelChanged?.Invoke(0);
-        Touch();
-        Refresh();
-    }
-
-    /// <summary>Off the UI thread: opens the default microphone for <paramref name="talk"/> unless it already ended.</summary>
-    private void OpenMic(Talk talk)
-    {
-        WaveIn? mic = null;
-        try
-        {
-            mic = new WaveIn();
-            mic.Data += chunk =>
-            {
-                lock (_gate)
-                {
-                    if (!talk.Ended) ChainLocked(() => talk.Live?.SendAudioAsync(chunk) ?? Task.CompletedTask);
-                }
-            };
-            mic.Level += level => Post(() =>
-            {
-                if (_talk == talk) LevelChanged?.Invoke(level);
-            });
-            mic.Failed += message => Post(() =>
-            {
-                if (_talk != talk) return;
-                Fail(message, settings: false);
-                StopTalk();
-            });
-            lock (_gate)
-            {
-                if (talk.Ended) return; // released already: the finally block closes it
-                mic.Start();
-                talk.Mic = mic;
-                mic = null;
-            }
-        }
-        catch (Exception ex)
-        {
-            Log.Info("The microphone could not open: " + ex.Message);
-            Post(() =>
-            {
-                if (_talk != talk) return;
-                Fail(ex.Message, settings: false);
-                StopTalk();
-            });
-        }
-        finally
-        {
-            mic?.Dispose();
-        }
-    }
-
-    /// <summary>The open voice session, or one being opened: resumed from the last handle within 2 hours, else new.</summary>
-    private Task<LiveSession?> OpenLiveAsync()
-    {
-        if (_live is { IsOpen: true } open) return Task.FromResult<LiveSession?>(open);
-        if (_opening is not null) return _opening;
-        _live?.Dispose();
-        _live = null;
-
-        var resume = _handle is not null && DateTime.UtcNow - _handleTime < HandleLife ? _handle : null;
-        if (resume is null)
-        {
-            foreach (var entry in _entries) entry.SeenByLive = false; // a new session has heard none of the conversation
-        }
-
-        var settings = UserSettings.Current;
-        var config = new LiveConfig(settings.AssistantVoiceModel, AssistantPrompt.Build(settings.AssistantOptions, DateTime.Today, voice: true),
-            new JArray(new JObject { ["functionDeclarations"] = _toolbox.Declarations() }), settings.AssistantVoice);
-        var (toolbox, generation, ct) = (_toolbox, _generation, _conversation.Token);
-        return _opening = Task.Run(async () =>
-        {
-            LiveSession? live = null;
-            string? error = null;
-            var noKey = false;
-            try
-            {
-                if (AssistantKey.Load() is { } key)
-                {
-                    var session = live = new LiveSession(ConnectAsync, key, config, (call, token) => InvokeToolAsync(toolbox, generation, call.Name, call.Args, token));
-                    session.Received += e => OnLiveEvent(generation, e);
-                    await session.StartAsync(resume, ct).ConfigureAwait(false);
-                }
-                else
-                {
-                    noKey = true;
-                }
-            }
-            catch (Exception ex)
-            {
-                live?.Dispose();
-                live = null;
-                if (!ct.IsCancellationRequested) error = ConnectError(ex);
-            }
-
-            var opened = live;
-            Post(() => Opened(opened, generation, error, noKey));
-            return opened;
-        });
-    }
-
-    private void Opened(LiveSession? live, int generation, string? error, bool noKey)
-    {
-        if (generation != _generation)
-        {
-            live?.Dispose();
-            return;
-        }
-
-        _opening = null;
-        _live = live;
-        if (live is null)
-        {
-            if (noKey) AddNoKey();
-            if (error is not null)
-            {
-                Log.Error("The voice session could not start: " + error);
-                Fail(error, settings: true);
-            }
-
-            StopTalk();
-        }
-
-        Refresh();
-    }
-
-    /// <summary>Production socket for <see cref="LiveSession"/>: through the system proxy. The URI holds the key: never logged.</summary>
-    private static async Task<WebSocket> ConnectAsync(Uri uri, CancellationToken ct)
-    {
-        var socket = new ClientWebSocket();
-        try
-        {
-            socket.Options.Proxy = SystemProxy();
-            await socket.ConnectAsync(uri, ct).ConfigureAwait(false);
-            return socket;
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
+        _voice.Dispose();
     }
 
     /// <summary>The system proxy, answering its challenges with the Windows login unless SSMS already gave it credentials.</summary>
-    private static IWebProxy? SystemProxy()
+    internal static IWebProxy? SystemProxy()
     {
         var proxy = WebRequest.DefaultWebProxy;
         if (proxy is not null && proxy.Credentials is null) proxy.Credentials = CredentialCache.DefaultCredentials;
         return proxy;
     }
 
-    private static string ConnectError(Exception ex) =>
-        ex.Message.StartsWith("Could not reach Gemini", StringComparison.Ordinal) || ex.Message.StartsWith("Gemini Live closed", StringComparison.Ordinal) ? ex.Message
-        : ex is WebSocketException or HttpRequestException or TimeoutException ? "Could not reach Gemini (proxy or network): " + ex.Message
-        : "The voice session could not start: " + ex.Message;
-
-    /// <summary>On the session's receive thread: audio goes straight to the speaker, the rest to the UI thread.</summary>
-    private void OnLiveEvent(int generation, LiveEvent e)
+    private AssistantToolbox NewToolbox()
     {
-        switch (e)
+        ThreadHelper.ThrowIfNotOnUIThread();
+        var toolbox = new AssistantToolbox(_host, () => UserSettings.Current.AssistantOptions);
+        var generation = _generation;
+        toolbox.ActionTaken += action => _ui.Post(() =>
         {
-            case AudioOut audio:
-                _turnDone = false;
-                if (!_dropAudio) Play(audio.Pcm24k);
-                break;
-            case Interrupted or TurnComplete:
-                _turnDone = true;
-                _dropAudio = false;
-                if (e is Interrupted)
-                {
-                    lock (_speakerGate) _speaker?.Flush();
-                }
-
-                break;
-            case SetupComplete or GoAway or ToolCalls or ToolCallsCancelled:
-                return;
-        }
-
-        Post(() =>
-        {
-            if (generation == _generation) Handle(e);
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (generation == _generation) OnAction(action);
         });
+        return toolbox;
     }
 
-    private void Handle(LiveEvent e)
+    /// <summary>What a voice session about to open needs: its setup, and tools bound to this conversation's toolbox.</summary>
+    private (LiveConfig, Func<ToolCall, CancellationToken, Task<JObject>>) PrepareVoice()
     {
-        switch (e)
-        {
-            case Resumption { Resumable: true, Handle: { Length: > 0 } handle }:
-                _handle = handle;
-                _handleTime = DateTime.UtcNow;
-                break;
-            case InputText input:
-                _voiceUser = Append(_voiceUser, input.Text, live: true, EntryKind.User);
-                break;
-            case OutputText output:
-                _voiceAnswer = Append(_voiceAnswer, output.Text, live: true);
-                break;
-            case AudioOut:
-                if (_speaking || _dropAudio || Listening || !UserSettings.Current.AssistantSpeak) break;
-                _speaking = true;
-                _playback.Start();
-                Refresh();
-                break;
-            case Interrupted or TurnComplete:
-                _voiceAnswer = null;
-                break;
-            case ServerError { Message: "Disconnected" }:
-                // The session already tried to reconnect with its handle.
-                StopTalk();
-                CloseLive();
-                Fail("Disconnected — press talk to reconnect.", settings: false);
-                break;
-            case ServerError error:
-                Fail("Gemini: " + error.Message, settings: true);
-                break;
-        }
-    }
-
-    /// <summary>Off the UI thread: queues a chunk of the spoken answer, opening the speaker on the first one.</summary>
-    private void Play(byte[] pcm)
-    {
-        if (!UserSettings.Current.AssistantSpeak) return;
-        string? failure = null;
-        lock (_speakerGate)
-        {
-            if (_speakerBroken) return;
-            try
-            {
-                if (_speaker is null)
-                {
-                    _speaker = new WaveOut();
-                    _speaker.Failed += message =>
-                    {
-                        lock (_speakerGate) _speakerBroken = true;
-                        Post(() => Fail("The speaker stopped: " + message, settings: false));
-                    };
-                }
-
-                _speaker.Enqueue(pcm);
-            }
-            catch (ObjectDisposedException)
-            {
-                // Closed meanwhile with the session.
-            }
-            catch (Exception ex)
-            {
-                _speakerBroken = true; // "No speaker found": answers still show as text
-                failure = ex.Message;
-            }
-        }
-
-        if (failure is not null) Post(() => Fail(failure, settings: false));
-    }
-
-    private void OnPlayback()
-    {
-        bool playing;
-        lock (_speakerGate) playing = _speaker?.IsPlaying == true;
-        if (_speaking && (playing || !_turnDone)) return;
-        _speaking = false;
-        _playback.Stop();
-        Refresh();
-    }
-
-    private void OnIdle()
-    {
-        if (Listening || _speaking || _opening is not null) return; // asks again in 10 minutes
-        CloseLive();
-    }
-
-    /// <summary>Closes the voice session (its handle stays for a resume) and the speaker.</summary>
-    private void CloseLive()
-    {
-        _live?.Dispose();
-        _live = null;
-        _speaking = false;
-        _turnDone = true;
-        _playback.Stop();
-        _idle.Stop();
-        WaveOut? speaker;
-        lock (_speakerGate)
-        {
-            speaker = _speaker;
-            _speaker = null;
-            _speakerBroken = false;
-        }
-
-        if (speaker is not null) _ = Task.Run(speaker.Dispose);
-        Refresh();
-    }
-
-    /// <summary>The user did something: the voice session stays open for another 10 minutes.</summary>
-    private void Touch()
-    {
-        _idle.Stop();
-        _idle.Start();
+        var settings = UserSettings.Current;
+        var (toolbox, generation) = (_toolbox, _generation);
+        var config = new LiveConfig(settings.AssistantVoiceModel, AssistantPrompt.Build(settings.AssistantOptions, DateTime.Today, voice: true),
+            new JArray(new JObject { ["functionDeclarations"] = toolbox.Declarations() }), settings.AssistantVoice);
+        return (config, (call, ct) => InvokeToolAsync(toolbox, generation, call.Name, call.Args, ct));
     }
 
     private void OnAction(AssistantAction action)
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         if (action.Kind == "pending")
         {
             // A new pending run replaces the older one in the toolbox.
@@ -702,7 +367,8 @@ internal sealed class AssistantSession : IDisposable
             }
         }
 
-        var card = action.Kind == "written" ? null : _entries.LastOrDefault(e => e.Kind == EntryKind.Action && e.Action!.Sql == action.Sql);
+        var card = action.Kind == "written" ? null
+            : _entries.LastOrDefault(e => e.Kind == EntryKind.Action && e.Action!.Sql == action.Sql && e.Action.WindowId == action.WindowId);
         if (card?.Action is { } previous)
         {
             // One card per statement: its pending run and its run update the card of its write. A refused
@@ -718,16 +384,46 @@ internal sealed class AssistantSession : IDisposable
 
         if (action.Sql is null) return; // nothing to show: the model tells the user why
         card = Add(new ConversationEntry(EntryKind.Action) { Action = action, Detail = action.Text });
-        if (action.Kind == "written") card.UndoEdit = WrittenEdit();
+        if (action.Kind == "written") TrackUndo(card, action);
         _typedAnswer = _voiceAnswer = null; // words after the card go below it
     }
 
-    /// <summary>The edit just written, as the top of the last query window's undo history (the tools act on that window).</summary>
-    private static (ITextUndoHistory, ITextUndoTransaction)? WrittenEdit()
+    /// <summary>
+    /// Offers Undo for the card's write in the window it went to, while that window's text stays exactly as the
+    /// write left it (its version right after the write, recorded by the host): any later change, the user's or
+    /// another write, disables it, and closing the window removes it.
+    /// </summary>
+    private void TrackUndo(ConversationEntry card, AssistantAction action)
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         var registry = (Package.GetGlobalService(typeof(SComponentModel)) as IComponentModel)?.GetService<ITextUndoHistoryRegistry>();
-        if (EditorTracker.LastFocused is not { } view || registry is null || !registry.TryGetHistory(view.TextBuffer, out var history)) return null;
-        return history.UndoStack.FirstOrDefault() is { } edit ? (history, edit) : null;
+        if (SsmsAssistantHost.LastWrite(action.WindowId, action.Sql!) is not { } write || registry is null ||
+            !registry.TryGetHistory(write.View.TextBuffer, out var history))
+        {
+            return;
+        }
+
+        var (view, buffer) = (write.View, write.View.TextBuffer);
+        if (buffer.CurrentSnapshot.Version.VersionNumber != write.Version)
+        {
+            card.UndoStale = true;
+            return;
+        }
+
+        card.UndoEdit = (buffer, history, write.Version);
+        void Changed(object sender, TextContentChangedEventArgs e) => Release(stale: !card.Undone);
+        void Closed(object sender, EventArgs e) => Release(stale: false);
+        void Release(bool stale)
+        {
+            buffer.Changed -= Changed;
+            view.Closed -= Closed;
+            card.UndoEdit = null;
+            card.UndoStale = stale;
+            Updated(card);
+        }
+
+        buffer.Changed += Changed;
+        view.Closed += Closed;
     }
 
     private async Task<JObject> InvokeToolAsync(AssistantToolbox toolbox, int generation, string name, JObject args, CancellationToken ct)
@@ -735,7 +431,7 @@ internal sealed class AssistantSession : IDisposable
         var result = await toolbox.InvokeAsync(name, args, ct).ConfigureAwait(false);
         if ((string?)result["run"] == "ran")
         {
-            Post(() =>
+            _ui.Post(() =>
             {
                 if (generation != _generation || _entries.LastOrDefault(e => e.Action?.Kind == "ran") is not { } card) return;
                 card.Detail = Outcome(result);
@@ -801,21 +497,23 @@ internal sealed class AssistantSession : IDisposable
         Add(new ConversationEntry(EntryKind.Error, message) { OffersSettings = settings });
     }
 
-    private void AddNoKey() => Fail("Add your Gemini API key in Settings to use the assistant.", settings: true);
-
     private void Refresh()
     {
-        State = _opening is not null ? SessionState.Connecting
-            : Listening ? SessionState.Listening
-            : _speaking ? SessionState.Speaking
-            : _live?.IsOpen == true ? SessionState.Live
+        State = _voice.Connecting ? SessionState.Connecting
+            : _voice.Listening ? SessionState.Listening
+            : _voice.Speaking ? SessionState.Speaking
+            : _voice.IsOpen ? SessionState.Live
             : SessionState.Off;
         StateChanged?.Invoke();
     }
+}
 
-    /// <summary>Runs <paramref name="action"/> on the UI thread after what is already queued there; never blocks, never throws.</summary>
+/// <summary>The Assistant's hop back to the UI thread.</summary>
+internal static class AssistantUi
+{
+    /// <summary>Runs <paramref name="action"/> on <paramref name="ui"/> after what is already queued there; never blocks, never throws.</summary>
 #pragma warning disable VSTHRD001 // BeginInvoke keeps streamed words in order and never blocks the caller
-    private void Post(Action action) => _ = _ui.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+    public static void Post(this Dispatcher ui, Action action) => _ = ui.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
 #pragma warning restore VSTHRD001
     {
         try
@@ -827,32 +525,4 @@ internal sealed class AssistantSession : IDisposable
             Log.Error("The Assistant failed.", ex);
         }
     }));
-
-    /// <summary>Appends a voice send to the chain; the caller holds <see cref="_gate"/>.</summary>
-    private void ChainLocked(Func<Task> send) =>
-        _chain = _chain.ContinueWith(_ => SendAsync(send), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
-
-    private static async Task SendAsync(Func<Task> send)
-    {
-        try
-        {
-            await send().ConfigureAwait(false);
-        }
-        catch (InvalidOperationException)
-        {
-            // The session closed or dropped ("Disconnected"); its own event says so.
-        }
-        catch (Exception ex)
-        {
-            Log.Error("The voice session could not send.", ex);
-        }
-    }
-
-    /// <summary>One press-to-talk turn: its microphone and the session its audio goes to. Guarded by <see cref="_gate"/>.</summary>
-    private sealed class Talk
-    {
-        public LiveSession? Live;
-        public WaveIn? Mic;
-        public bool Ended;
-    }
 }

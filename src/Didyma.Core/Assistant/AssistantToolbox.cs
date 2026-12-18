@@ -16,7 +16,8 @@ namespace Didyma.Core.Assistant;
 /// <param name="Kind">written, ran, pending (waits for the user's confirmation), not-run (data-changing or not connected) or refused (run_pending said no).</param>
 /// <param name="Sql">The statement concerned, if any.</param>
 /// <param name="Text">Why it did not run, or that it is still running; null otherwise.</param>
-public sealed record AssistantAction(string Kind, string? Sql, string? Text);
+/// <param name="WindowId">The query window the statement was written to (<see cref="EditorState.WindowId"/>), so the panel acts on that window only.</param>
+public sealed record AssistantAction(string Kind, string? Sql, string? Text, string WindowId);
 
 /// <summary>
 /// The tools the Gemini models call, declared for the current data level and run mode, run against
@@ -72,7 +73,7 @@ public sealed class AssistantToolbox
             _pending = null;
         }
 
-        if (pending is not null) Raise("refused", pending.Sql, "Not run: the user declined.");
+        if (pending is not null) Raise("refused", pending.Sql, "Not run: the user declined.", pending.WindowId);
     }
 
     /// <summary>Runs tool <paramref name="name"/>; failures come back as <c>{"error": "..."}</c>.</summary>
@@ -159,18 +160,18 @@ public sealed class AssistantToolbox
         if (mode is null) return Error("mode must be insert, replace_statement or replace_selection");
 
         if (!await _host.WriteSqlAsync(editor.WindowId, sql!, mode.Value).ConfigureAwait(false)) return Error("The SQL could not be written to the query window");
-        Raise("written", sql, null);
+        Raise("written", sql, null, editor.WindowId);
 
         var result = new JObject { ["written"] = true };
         // Write-only declares no run argument; one sent anyway is ignored.
         if (options.RunMode == AssistantRunMode.WriteOnly || (bool?)args["run"] != true) return result;
-        if (!ReadOnlySql.IsReadOnly(sql!)) return NotRun(result, sql!, "Not run: changes data");
-        if (editor.Server is null) return NotRun(result, sql!, NotConnected);
+        if (!ReadOnlySql.IsReadOnly(sql!)) return NotRun(result, editor.WindowId, sql!, "Not run: changes data");
+        if (editor.Server is null) return NotRun(result, editor.WindowId, sql!, NotConnected);
 
         if (options.RunMode == AssistantRunMode.AskEveryTime || editor.Environment == ServerEnvironment.Production)
         {
             lock (_gate) _pending = new PendingRun(editor.WindowId, sql!, _userTurns); // replaces any older pending run
-            Raise("pending", sql, null);
+            Raise("pending", sql, null, editor.WindowId);
             result["run"] = "confirm";
             result["ask"] = "Ask the user whether to run it.";
             return result;
@@ -201,7 +202,7 @@ public sealed class AssistantToolbox
 
         if (refusal is not null)
         {
-            Raise("refused", pending?.Sql, refusal);
+            Raise("refused", pending?.Sql, refusal, pending?.WindowId ?? editor.WindowId);
             return Error(refusal);
         }
 
@@ -212,16 +213,16 @@ public sealed class AssistantToolbox
     {
         lock (_gate) _lastRun = (windowId, sql);
         var outcome = await _host.RunAsync(windowId, sql, ct).ConfigureAwait(false);
-        Raise("ran", sql, outcome is null ? "Still running after 60 seconds" : null);
+        Raise("ran", sql, outcome is null ? "Still running after 60 seconds" : null, windowId);
         result["run"] = "ran";
         if (outcome is null) result["stillRunning"] = true;
         else result["outcome"] = outcome.ToJson(level);
         return result;
     }
 
-    private JObject NotRun(JObject result, string sql, string reason)
+    private JObject NotRun(JObject result, string windowId, string sql, string reason)
     {
-        Raise("not-run", sql, reason);
+        Raise("not-run", sql, reason, windowId);
         result["run"] = "not-run";
         result["reason"] = reason;
         return result;
@@ -407,9 +408,9 @@ public sealed class AssistantToolbox
         return parameter;
     }
 
-    private void Raise(string kind, string? sql, string? text)
+    private void Raise(string kind, string? sql, string? text, string windowId)
     {
-        var action = new AssistantAction(kind, sql, text);
+        var action = new AssistantAction(kind, sql, text, windowId);
         foreach (var listener in ActionTaken?.GetInvocationList() ?? Array.Empty<Delegate>())
         {
             try

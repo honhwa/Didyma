@@ -77,7 +77,23 @@ public class AssistantToolboxTests
 
         Assert.Contains("nothing to run", (string)result["error"]!);
         Assert.Empty(host.Runs);
-        Assert.Equal(new AssistantAction("refused", "SELECT * FROM ops.FlightLeg", "Not run: the user declined."), actions[0]);
+        Assert.Equal(new AssistantAction("refused", "SELECT * FROM ops.FlightLeg", "Not run: the user declined.", "window-1"), actions[0]);
+    }
+
+    [Fact]
+    public async Task Actions_name_the_window_of_their_statement()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        var actions = new List<AssistantAction>();
+        box.ActionTaken += actions.Add;
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+
+        host.Editor = host.Editor! with { WindowId = "window-2" };
+        box.UserTurn();
+        await box.InvokeAsync("run_pending", new JObject(), default); // refused: the statement waits in window-1
+
+        Assert.Equal(new[] { "written", "pending", "refused" }, actions.Select(a => a.Kind));
+        Assert.All(actions, a => Assert.Equal("window-1", a.WindowId));
     }
 
     [Theory]

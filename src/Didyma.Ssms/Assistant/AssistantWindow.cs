@@ -420,6 +420,7 @@ internal sealed class AssistantControl : UserControl
 
     private void NewConversation()
     {
+        ThreadHelper.ThrowIfNotOnUIThread();
         Session.NewConversation();
         _view.Clear();
         _pictures.Clear();
@@ -431,7 +432,7 @@ internal sealed class AssistantControl : UserControl
     private void CheckKey() => _ = Task.Run(() =>
     {
         var hasKey = AssistantKey.Exists;
-        Post(() => _view.SetHasKey(hasKey));
+        Dispatcher.Post(() => _view.SetHasKey(hasKey));
     });
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)
@@ -490,7 +491,7 @@ internal sealed class AssistantControl : UserControl
         _ = Task.Run(() =>
         {
             var pictures = sources.Select(ImageInput.Encode).Where(p => p is not null).Select(p => p!.Value).ToList();
-            Post(() =>
+            Dispatcher.Post(() =>
             {
                 if (pictures.Count == 0) return;
                 // An open voice session gets them now; otherwise they go with the next typed message.
@@ -524,18 +525,4 @@ internal sealed class AssistantControl : UserControl
 
         _attachments.Visibility = _pictures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
-
-#pragma warning disable VSTHRD001 // a short hop back that never blocks the thread it comes from
-    private void Post(Action action) => _ = Dispatcher.BeginInvoke(new Action(() =>
-#pragma warning restore VSTHRD001
-    {
-        try
-        {
-            action();
-        }
-        catch (Exception ex)
-        {
-            Log.Error("The Assistant failed.", ex);
-        }
-    }));
 }

@@ -259,7 +259,14 @@ internal sealed class ConversationView : ScrollViewer
             buttons.Children.Add(ActionButton("Not now", () => _session.NotNow(entry)));
         }
 
-        if (entry.UndoEdit is not null && !entry.Undone) buttons.Children.Add(ActionButton("Undo", () => _session.Undo(entry), tip: "Take it back out of the query window"));
+        if (!entry.Undone && (entry.UndoEdit is not null || entry.UndoStale))
+        {
+            var undo = ActionButton("Undo", () => _session.Undo(entry), tip: entry.UndoStale ? "Changed since; use Ctrl+Z in the editor" : "Take it back out of the query window");
+            undo.IsEnabled = !entry.UndoStale;
+            ToolTipService.SetShowOnDisabled(undo, true);
+            buttons.Children.Add(undo);
+        }
+
         if (action.Sql is { } text) buttons.Children.Add(ActionButton("Copy", () => Copy(text), tip: "Copy the SQL"));
         body.Children.Add(buttons);
 

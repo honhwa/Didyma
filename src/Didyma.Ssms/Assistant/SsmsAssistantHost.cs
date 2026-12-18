@@ -48,6 +48,9 @@ internal sealed class SsmsAssistantHost : IAssistantHost
     private static readonly Dictionary<string, WeakReference<IWpfTextView>> s_views = new();
     private static int s_lastId;
 
+    /// <summary>Each window's last assistant write and its buffer version right after it, for the panel's Undo. UI thread only.</summary>
+    private static readonly Dictionary<string, (string Sql, int Version)> s_writes = new();
+
     /// <summary>SSMS's result for each window's last run since the assistant started.</summary>
     private static readonly ConditionalWeakTable<object, StrongBox<string>> s_results = new();
 
@@ -127,6 +130,7 @@ internal sealed class SsmsAssistantHost : IAssistantHost
                 return false; // the buffer is read-only or in another edit
             }
 
+            s_writes[windowId] = (sql, after.Version.VersionNumber);
             var written = new SnapshotSpan(after, target.Start + prefix.Length, text.Length);
             view.Selection.Select(written, isReversed: false);
             view.Caret.MoveTo(written.End);
@@ -319,6 +323,16 @@ internal sealed class SsmsAssistantHost : IAssistantHost
         });
         s_views[id] = new WeakReference<IWpfTextView>(view);
         return id;
+    }
+
+    /// <summary>
+    /// The editor of window <paramref name="windowId"/> and its buffer's version right after the assistant wrote
+    /// <paramref name="sql"/> there, if that was the assistant's last write in it; null otherwise or once it is closed.
+    /// </summary>
+    internal static (IWpfTextView View, int Version)? LastWrite(string windowId, string sql)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return s_writes.TryGetValue(windowId, out var write) && write.Sql == sql && Window(windowId) is { View: var view } ? (view, write.Version) : null;
     }
 
     /// <summary>The query window <paramref name="windowId"/> names; null once it is closed.</summary>
