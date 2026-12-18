@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Didyma.Core.Catalog;
+using Didyma.Core.Navigation;
 using Didyma.Core.Parsing;
 using Didyma.Core.Safety;
 using Newtonsoft.Json.Linq;
@@ -44,7 +45,11 @@ public sealed class AssistantToolbox
         _options = options;
     }
 
-    /// <summary>Raised, on the calling thread, for each write, run, pending run and refusal.</summary>
+    /// <summary>
+    /// Raised for each write, run, pending run and refusal, on whatever thread runs the tool (often a
+    /// thread-pool thread), so a UI listener must marshal to its own thread. A listener's exception is
+    /// swallowed: it must not turn a write or run that already happened into a tool error.
+    /// </summary>
     public event Action<AssistantAction>? ActionTaken;
 
     /// <summary>The Gemini <c>functionDeclarations</c> the current options allow; tools above them are not declared.</summary>
@@ -89,7 +94,8 @@ public sealed class AssistantToolbox
                 "run_pending" => await RunPendingAsync(editor, options.Data, ct).ConfigureAwait(false),
                 "sample_values" => await SampleValuesAsync(editor, args, ct).ConfigureAwait(false),
                 "explain_last_run" => await ExplainLastRunAsync(editor).ConfigureAwait(false),
-                _ => await ReadResultsAsync(editor, args, ct).ConfigureAwait(false), // read_results, the last declared tool
+                "read_results" => await ReadResultsAsync(editor, args, ct).ConfigureAwait(false),
+                _ => Error("Unknown tool: " + name),
             };
         }
         catch (Exception ex)
@@ -175,15 +181,18 @@ public sealed class AssistantToolbox
     private async Task<JObject> RunPendingAsync(EditorState editor, AssistantDataLevel level, CancellationToken ct)
     {
         PendingRun? pending;
+        lock (_gate) pending = _pending;
+        var holds = pending is not null && Holds(editor.Text, pending.Sql); // splitting a long script stays outside the lock
+
         string? refusal;
         lock (_gate)
         {
-            pending = _pending;
             refusal =
-                pending is null ? "There is nothing to run: no statement waits for confirmation" :
+                _pending is null || pending is null ? "There is nothing to run: no statement waits for confirmation" :
+                !ReferenceEquals(_pending, pending) ? "The statement waiting for confirmation changed meanwhile; ask the user again" :
                 pending.Turn == _userTurns ? "The user has given no reply since the run was proposed; ask, and call run_pending only after a yes" :
                 pending.WindowId != editor.WindowId ? "The statement waits in another query window; ask the user to switch back to it" :
-                !Lines(editor.Text).Contains(Lines(pending.Sql)) ? "The statement changed in the editor since it was proposed; write it again with write_sql" :
+                !holds ? "The statement changed in the editor since it was proposed; write it again with write_sql" :
                 editor.Server is null ? NotConnected :
                 null;
             if (refusal is null) _pending = null; // one confirmation, one run
@@ -245,23 +254,38 @@ public sealed class AssistantToolbox
 
     private async Task<JObject> ReadResultsAsync(EditorState editor, JObject args, CancellationToken ct)
     {
+        if (editor.Server is null) return Error(NotConnected);
         var maxRows = Math.Max(1, Math.Min(MaxResultRows, (int?)args["max_rows"] ?? MaxResultRows));
         var results = await _host.ReadResultsAsync(editor.WindowId, maxRows).ConfigureAwait(false);
         if (results is null) return Error("There are no results in this query window");
 
         // R2, widened to always mask the superset: the whole editor text plus the assistant's own last run
         // in this window, which may have left the editor since.
-        var tables = StatementTables.Referenced(editor.Text).ToList();
+        var scripts = new List<string> { editor.Text };
         lock (_gate)
         {
-            if (_lastRun is { } own && own.WindowId == editor.WindowId) tables.AddRange(StatementTables.Referenced(own.Sql));
+            if (_lastRun is { } own && own.WindowId == editor.WindowId) scripts.Add(own.Sql);
         }
 
         var catalogs = await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false);
-        var classified = new HashSet<string>(
-            tables.SelectMany(t => Resolve(catalogs, t)).SelectMany(found => found.Object.Columns).Where(c => c.Classification is not null).Select(c => c.Name),
-            StringComparer.OrdinalIgnoreCase);
-        var masked = results.Columns.Select(classified.Contains).ToList();
+        var classified = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unsure = false;
+        foreach (var script in scripts)
+        {
+            var ctes = StatementTables.CteNames(script);
+            foreach (var table in StatementTables.Referenced(script))
+            {
+                var found = Resolve(catalogs, table, everySchema: true).ToList();
+                classified.UnionWith(found.SelectMany(f => f.Object.Columns).Where(c => c.Classification is not null).Select(c => c.Name));
+                // A table Didyma cannot place may hold a classified column, so then every column is masked. The script's own
+                // CTEs, #temp tables and table variables, and the system views, hold none.
+                var (database, schema, name) = Parts(table);
+                unsure |= found.Count == 0 && (name.Length == 0 || name[0] is not ('#' or '@')) && !(database is null && schema is null && ctes.Contains(name)) &&
+                          !string.Equals(schema, "sys", StringComparison.OrdinalIgnoreCase) && !string.Equals(schema, "INFORMATION_SCHEMA", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        var masked = results.Columns.Select(c => unsure || classified.Contains(c)).ToList();
         return new JObject
         {
             ["columns"] = new JArray(results.Columns),
@@ -272,9 +296,30 @@ public sealed class AssistantToolbox
 
     /// <summary>
     /// The objects a one-, two- or three-part name (brackets allowed) may stand for: in the named
-    /// database, else in every catalog that has it, the current database first (R1).
+    /// database, else in every catalog that has it, the current database first (R1). Without a
+    /// schema, dbo wins, or with <paramref name="everySchema"/> every schema's object of that name comes.
     /// </summary>
-    private static IEnumerable<(DatabaseCatalog Catalog, DbObject Object)> Resolve(IReadOnlyList<DatabaseCatalog> catalogs, string name)
+    private static IEnumerable<(DatabaseCatalog Catalog, DbObject Object)> Resolve(IReadOnlyList<DatabaseCatalog> catalogs, string name, bool everySchema = false)
+    {
+        var (database, schema, objectName) = Parts(name);
+        if (objectName.Length == 0) yield break;
+
+        foreach (var catalog in catalogs)
+        {
+            if (database is not null && !string.Equals(catalog.Name, database, StringComparison.OrdinalIgnoreCase)) continue;
+            if (everySchema && schema is null)
+            {
+                foreach (var obj in catalog.Objects.Where(o => string.Equals(o.Name, objectName, StringComparison.OrdinalIgnoreCase))) yield return (catalog, obj);
+            }
+            else if (catalog.Find(schema, objectName) is { } obj)
+            {
+                yield return (catalog, obj);
+            }
+        }
+    }
+
+    /// <summary>A dotted name's last three parts, unbracketed; a missing or skipped (Db..T) part is null.</summary>
+    private static (string? Database, string? Schema, string Name) Parts(string name)
     {
         var parts = new List<string> { "" };
         foreach (var token in SqlTokenizer.Tokenize(name))
@@ -283,16 +328,8 @@ public sealed class AssistantToolbox
             else if (!token.IsTrivia) parts[parts.Count - 1] += token.Name;
         }
 
-        var objectName = parts[parts.Count - 1];
-        var schema = parts.Count >= 2 && parts[parts.Count - 2].Length > 0 ? parts[parts.Count - 2] : null;
-        var database = parts.Count >= 3 && parts[parts.Count - 3].Length > 0 ? parts[parts.Count - 3] : null;
-        if (objectName.Length == 0) yield break;
-
-        foreach (var catalog in catalogs)
-        {
-            if (database is not null && !string.Equals(catalog.Name, database, StringComparison.OrdinalIgnoreCase)) continue;
-            if (catalog.Find(schema, objectName) is { } obj) yield return (catalog, obj);
-        }
+        string? Part(int fromRight) => parts.Count > fromRight && parts[parts.Count - 1 - fromRight].Length > 0 ? parts[parts.Count - 1 - fromRight] : null;
+        return (Part(2), Part(1), parts[parts.Count - 1]);
     }
 
     private static JArray Declarations(AssistantOptions options)
@@ -356,7 +393,21 @@ public sealed class AssistantToolbox
         return parameter;
     }
 
-    private void Raise(string kind, string? sql, string? text) => ActionTaken?.Invoke(new AssistantAction(kind, sql, text));
+    private void Raise(string kind, string? sql, string? text)
+    {
+        var action = new AssistantAction(kind, sql, text);
+        foreach (var listener in ActionTaken?.GetInvocationList() ?? Array.Empty<Delegate>())
+        {
+            try
+            {
+                ((Action<AssistantAction>)listener)(action);
+            }
+            catch (Exception)
+            {
+                // See ActionTaken: the tool's result stands whatever a listener does.
+            }
+        }
+    }
 
     private static JObject Error(string message) => new() { ["error"] = message };
 
@@ -364,6 +415,21 @@ public sealed class AssistantToolbox
 
     private static string? Cap(string? text) => text is null || text.Length <= MaxEditorText ? text : text.Substring(0, MaxEditorText);
 
-    /// <summary>The editor may store a written statement with other line endings; they do not change it.</summary>
-    private static string Lines(string text) => text.Replace("\r\n", "\n");
+    /// <summary>
+    /// Whether <paramref name="text"/> still holds <paramref name="sql"/> as whole statements: from the
+    /// start of one statement to the end of the same or a later one, so not commented out, inside a
+    /// string or extended. Line endings, and blanks and comments around the SQL, do not count.
+    /// </summary>
+    private static bool Holds(string text, string sql)
+    {
+        text = text.Replace("\r\n", "\n");
+        sql = sql.Replace("\r\n", "\n");
+        var own = StatementSplitter.Split(sql);
+        if (own.Count == 0) return false;
+
+        var core = sql.Substring(own[0].Start, own[own.Count - 1].End - own[0].Start);
+        var statements = StatementSplitter.Flatten(StatementSplitter.Split(text)).ToList();
+        var ends = new HashSet<int>(statements.Select(s => s.End));
+        return statements.Any(s => ends.Contains(s.Start + core.Length) && string.CompareOrdinal(text, s.Start, core, 0, core.Length) == 0);
+    }
 }

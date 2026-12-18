@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -79,18 +80,65 @@ public class AssistantToolboxTests
         Assert.Equal(new AssistantAction("refused", "SELECT * FROM ops.FlightLeg", "Not run: the user declined."), actions[0]);
     }
 
-    [Fact]
-    public async Task Pending_run_refuses_after_the_statement_changed()
+    [Theory]
+    [InlineData("SELECT FlightLegId FROM ops.FlightLeg")]
+    [InlineData("SELECT * FROM ops.FlightLeg WHERE Origin = 'IST'")]
+    [InlineData("-- SELECT * FROM ops.FlightLeg")]
+    [InlineData("SELECT 'SELECT * FROM ops.FlightLeg' AS Note")]
+    public async Task Pending_run_refuses_after_the_statement_changed(string text)
     {
         var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
         await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
-        host.Editor = host.Editor! with { Text = "SELECT FlightLegId FROM ops.FlightLeg" };
+        host.Editor = host.Editor! with { Text = text };
         box.UserTurn();
 
         var result = await box.InvokeAsync("run_pending", new JObject(), default);
 
         Assert.Contains("changed", (string)result["error"]!);
         Assert.Empty(host.Runs);
+    }
+
+    [Fact]
+    public async Task Pending_run_runs_when_the_editor_holds_it_among_other_statements()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        const string sql = "-- legs and aircraft\nSELECT * FROM ops.FlightLeg;\nSELECT * FROM fleet.Aircraft\n";
+        await box.InvokeAsync("write_sql", Args(sql: sql, mode: "insert", run: true), default);
+        host.Editor = host.Editor! with { Text = "SELECT 1;\r\nSELECT * FROM ops.FlightLeg;\r\nSELECT * FROM fleet.Aircraft\r\nGO\r\nSELECT 2" };
+        box.UserTurn();
+
+        var result = await box.InvokeAsync("run_pending", new JObject(), default);
+
+        Assert.Equal("ran", (string)result["run"]!);
+        Assert.Equal(sql, host.Runs.Single());
+    }
+
+    [Fact]
+    public async Task Pending_run_refuses_after_the_run_mode_became_write_only()
+    {
+        var host = new FakeHost();
+        var options = new AssistantOptions(AssistantDataLevel.NamesAndChecks, AssistantRunMode.AskEveryTime);
+        var box = new AssistantToolbox(host, () => options);
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+        options = options with { RunMode = AssistantRunMode.WriteOnly };
+        box.UserTurn();
+
+        var result = await box.InvokeAsync("run_pending", new JObject(), default);
+
+        Assert.NotNull(result["error"]);
+        Assert.Empty(host.Runs);
+    }
+
+    [Fact]
+    public async Task A_failing_listener_does_not_change_the_result()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskOnProduction);
+        box.ActionTaken += _ => throw new InvalidOperationException("listener failed");
+
+        var result = await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+
+        Assert.Equal("ran", (string)result["run"]!);
+        Assert.Single(host.Runs);
     }
 
     [Fact]
@@ -117,6 +165,18 @@ public class AssistantToolboxTests
 
         Assert.Single(host.Runs);
         Assert.Equal("ran", (string)result["run"]!);
+    }
+
+    [Fact]
+    public async Task Ask_on_production_runs_at_once_without_an_environment()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskOnProduction);
+        host.Editor = host.Editor! with { Environment = null };
+
+        var result = await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+
+        Assert.Equal("ran", (string)result["run"]!);
+        Assert.Single(host.Runs);
     }
 
     [Fact]
@@ -246,6 +306,71 @@ public class AssistantToolboxTests
         var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
 
         Assert.Equal("(classified)", (string)result["rows"]![0]![0]!);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM Unknown.dbo.X")]
+    [InlineData("SELECT * FROM NotLoaded")]
+    public async Task Read_results_masks_everything_when_a_table_is_unknown(string text)
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
+        host.Editor = host.Editor! with { Text = text };
+        host.Results = new ResultRows(new[] { "Origin", "Gate" }, new[] { new string?[] { "IST", "A1" } });
+
+        var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
+
+        Assert.Equal(new[] { "(classified)", "(classified)" }, result["rows"]![0]!.Select(v => (string)v!));
+    }
+
+    [Fact]
+    public async Task Read_results_keeps_values_of_ctes_temp_tables_and_known_tables()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
+        host.Editor = host.Editor! with { Text = "WITH L AS (SELECT Origin FROM FlightLeg) SELECT * FROM L JOIN #Gates G ON 1 = 1 JOIN @Seen S ON 1 = 1 JOIN sys.objects O ON 1 = 1" };
+        host.Results = new ResultRows(new[] { "Origin" }, new[] { new string?[] { "IST" } });
+
+        var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
+
+        Assert.Equal("IST", (string)result["rows"]![0]![0]!);
+    }
+
+    [Fact]
+    public async Task Read_results_takes_at_most_fifty_rows()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
+        host.Editor = host.Editor! with { Text = "SELECT Origin FROM ops.FlightLeg" };
+        host.Results = new ResultRows(new[] { "Origin" }, Enumerable.Range(0, 80).Select(i => (IReadOnlyList<string?>)new string?[] { "IST" + i }).ToList());
+
+        var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 500 }, default);
+
+        Assert.Equal(50, host.RowsAsked);
+        Assert.Equal(50, result["rows"]!.Count());
+    }
+
+    [Fact]
+    public async Task Read_results_needs_a_connection()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
+        host.Editor = host.Editor! with { Server = null };
+        host.Results = new ResultRows(new[] { "Origin" }, new[] { new string?[] { "IST" } });
+
+        var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
+
+        Assert.Equal("The query window is not connected", (string)result["error"]!);
+        Assert.Null(host.RowsAsked);
+    }
+
+    [Theory]
+    [InlineData(AssistantDataLevel.NamesAndChecks, "Conversion failed when converting the varchar value '…' to data type int.")]
+    [InlineData(AssistantDataLevel.Results, "Conversion failed when converting the varchar value 'Jane' to data type int.")]
+    public async Task Host_errors_are_masked_below_level_three(AssistantDataLevel level, string expected)
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, level);
+        host.SampleError = new InvalidOperationException("Conversion failed when converting the varchar value 'Jane' to data type int.");
+
+        var result = await box.InvokeAsync("sample_values", new JObject { ["table"] = "ops.FlightLeg", ["column"] = "Origin" }, default);
+
+        Assert.Equal(expected, (string)result["error"]!);
     }
 
     [Fact]

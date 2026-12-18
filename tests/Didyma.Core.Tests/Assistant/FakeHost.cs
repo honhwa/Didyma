@@ -39,6 +39,11 @@ internal sealed class FakeHost : IAssistantHost
 
     public string? Insights { get; set; }
 
+    /// <summary>Thrown by SampleValuesAsync when set, as a failing host call.</summary>
+    public Exception? SampleError { get; set; }
+
+    public int? RowsAsked { get; private set; }
+
     public List<string> Runs { get; } = new();
 
     public List<(string Sql, WriteMode Mode)> Writes { get; } = new();
@@ -66,12 +71,17 @@ internal sealed class FakeHost : IAssistantHost
     public Task<IReadOnlyList<SampleValue>> SampleValuesAsync(string windowId, string table, string column, CancellationToken ct)
     {
         Samples.Add((table, column));
+        if (SampleError is not null) throw SampleError;
         return Task.FromResult<IReadOnlyList<SampleValue>>(new[] { new SampleValue("IST", 12), new SampleValue("ESB", 3) });
     }
 
     public Task<string?> InsightsSummaryAsync(string windowId) => Task.FromResult(Insights);
 
-    public Task<ResultRows?> ReadResultsAsync(string windowId, int maxRows) => Task.FromResult(Results);
+    public Task<ResultRows?> ReadResultsAsync(string windowId, int maxRows)
+    {
+        RowsAsked = maxRows;
+        return Task.FromResult(Results);
+    }
 
     private static DbObject FlightLeg() => new("ops", "FlightLeg", ObjectKind.Table, new[]
     {
