@@ -5,15 +5,17 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Shapes;
+using System.Windows.Shell;
 using Didyma.Core.Assistant.Gemini;
 using Didyma.Core.Settings;
 using Didyma.Ssms.Assistant;
@@ -24,8 +26,9 @@ namespace Didyma.Ssms.Options;
 /// <summary>
 /// Didyma's own settings window: sections on the left, switches on the right, a search over
 /// every setting. Each change is saved at once, so there is nothing to confirm or lose.
+/// A modal SSMS dialog: a modeless window loses Ctrl+A/C/V, Delete and the arrows to the SQL editor's key bindings.
 /// </summary>
-internal sealed class SettingsWindow : Window
+internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogWindow
 {
     private static readonly Color Surface = Color.FromRgb(0x14, 0x11, 0x2E);
     private static readonly Color Sidebar = Color.FromRgb(0x0F, 0x0D, 0x24);
@@ -33,6 +36,9 @@ internal sealed class SettingsWindow : Window
     private static readonly Color Ink = Color.FromRgb(0xF4, 0xF1, 0xFF);
     private static readonly Color Muted = Color.FromRgb(0xA9, 0xA3, 0xD6);
     private static readonly Color Hover = Color.FromRgb(0x1D, 0x19, 0x44);
+
+    // Measured (658 px at 105 %) plus room for layout rounding at other scales: the brand, the search box, every section, About and the footer, without the navigation scrolling.
+    private const double MinFitHeight = 668;
 
     private static SettingsWindow? s_open;
 
@@ -45,11 +51,14 @@ internal sealed class SettingsWindow : Window
     private readonly DidymaSettings _settings = UserSettings.Current.Clone();
     private readonly StackPanel _nav = new();
     private readonly StackPanel _rows = new();
-    private readonly TextBlock _title = new() { FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brush(Ink) };
+    private readonly TextBlock _title = new() { FontFamily = Brand.Font, FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Brush(Ink) };
     private readonly TextBlock _summary = new() { FontSize = 13.5, Foreground = Brush(Muted), Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
     private readonly TextBox _search = new();
     private readonly List<(SettingItem Item, FrameworkElement Row)> _shown = new();
     private int _section;
+
+    // What the key row says the next time it is drawn ("Saved. …"), so the redraw after a save keeps the outcome.
+    private string? _keyStatus;
 
     /// <summary>Opens the window, or brings the open one forward.</summary>
     public static void ShowSingle() => ShowSingle(null);
@@ -67,26 +76,36 @@ internal sealed class SettingsWindow : Window
         s_open = new SettingsWindow();
         s_open.Closed += (_, _) => s_open = null;
         if (section is not null) s_open.OpenSection(section);
-        s_open.Show();
+        // Owned by SSMS's dialog owner (the main window, or Tools › Options when opened from there), centred on it and kept on its monitor.
+        s_open.ShowModal();
     }
 
     private SettingsWindow()
     {
         Title = "Didyma Settings";
-        Width = 980;
-        Height = 660;
+        // Fits a 1080p screen at 150 % scaling; at the minimum height every section, About and the footer still show.
+        // It only grows wider: narrower squeezes the labels beside the wide choice buttons.
+        var work = SystemParameters.WorkArea;
+        Width = Math.Min(980, work.Width);
+        Height = Math.Min(700, work.Height);
+        MinWidth = Width;
+        MinHeight = Math.Min(MinFitHeight, work.Height);
         WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        ResizeMode = ResizeMode.NoResize;
+        ResizeMode = ResizeMode.CanResize;
+        Background = Brush(Surface);
         ShowInTaskbar = false;
-        WindowStartupLocation = Application.Current?.MainWindow is { IsVisible: true } ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen;
-        if (Application.Current?.MainWindow is { IsVisible: true } owner) Owner = owner;
-        FontFamily = Brand.Font;
+        // Borderless without AllowsTransparency: a layered window draws text in greyscale, not ClearType.
+        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0), UseAeroCaptionButtons = false });
+        SourceInitialized += (_, _) => RoundCorners();
+        // Segoe UI below 14 px: Manrope's spacing breaks up there on screen. The title, labels and sections keep Manrope.
+        FontFamily = new FontFamily("Segoe UI");
         FontSize = 13.5;
         UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
         TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
         Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), ThinScrollBar());
+        Resources.MergedDictionaries.Add(InputStyles());
         Content = Chrome();
         KeyDown += (_, e) =>
         {
@@ -102,22 +121,20 @@ internal sealed class SettingsWindow : Window
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(244) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-        var side = new Border { Background = Brush(Sidebar), CornerRadius = new CornerRadius(14, 0, 0, 14), Child = SidePanel() };
+        var side = new Border { Background = Brush(Sidebar), Child = SidePanel() };
         grid.Children.Add(side);
 
         var content = ContentPanel();
         Grid.SetColumn(content, 1);
         grid.Children.Add(content);
 
+        // Square and without an effect: Windows 11 rounds the window itself (RoundCorners), and an effect would turn ClearType off.
         var root = new Border
         {
-            Margin = new Thickness(16),
-            CornerRadius = new CornerRadius(14),
             Background = Brush(Surface),
             BorderBrush = Brush(Line),
             BorderThickness = new Thickness(1),
             Child = grid,
-            Effect = new DropShadowEffect { BlurRadius = 24, ShadowDepth = 4, Opacity = 0.5 },
         };
         root.MouseLeftButtonDown += (_, e) =>
         {
@@ -135,7 +152,7 @@ internal sealed class SettingsWindow : Window
         mark.Margin = new Thickness(0, 0, 10, 0);
         brand.Children.Add(mark);
         var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        words.Children.Add(new TextBlock { Text = "Didyma", FontSize = 19, FontWeight = FontWeights.Bold, Foreground = Brush(Ink) });
+        words.Children.Add(new TextBlock { Text = "Didyma", FontFamily = Brand.Font, FontSize = 19, FontWeight = FontWeights.Bold, Foreground = Brush(Ink) });
         words.Children.Add(new TextBlock { Text = "Settings", FontSize = 12, Foreground = Brush(Muted) });
         brand.Children.Add(words);
         DockPanel.SetDock(brand, Dock.Top);
@@ -145,7 +162,7 @@ internal sealed class SettingsWindow : Window
         DockPanel.SetDock(search, Dock.Top);
         panel.Children.Add(search);
 
-        var footer = new StackPanel();
+        var footer = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
         footer.Children.Add(new TextBlock { Text = "Changes are saved as you make them.", FontSize = 11.5, Foreground = Brush(Muted), TextWrapping = TextWrapping.Wrap });
         footer.Children.Add(new TextBlock { Text = $"Version {BuildInfo.Version}", FontSize = 11.5, Foreground = Brush(Muted), Opacity = 0.7, Margin = new Thickness(0, 4, 0, 0) });
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -159,7 +176,8 @@ internal sealed class SettingsWindow : Window
         }
 
         _nav.Children.Add(NavItem("About", "M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M8 7.3v3.7 M8 5v.4", () => ShowSection(SettingsCatalog.Sections.Count)));
-        panel.Children.Add(_nav);
+        // Scrolls rather than cutting off the last sections when the window is shorter than MinFitHeight (a small screen).
+        panel.Children.Add(new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
         return panel;
     }
 
@@ -188,7 +206,9 @@ internal sealed class SettingsWindow : Window
         DockPanel.SetDock(icon, Dock.Left);
         row.Children.Add(icon);
         row.Children.Add(field);
-        return new Border { Background = Brush(Hover), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 7), Child = row };
+        var box = new Border { Background = Brush(Hover), CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 9, 6), BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Child = row };
+        box.IsKeyboardFocusWithinChanged += (_, e) => box.BorderBrush = (bool)e.NewValue ? Brand.AccentBrush : Brushes.Transparent;
+        return box;
     }
 
     private UIElement ContentPanel()
@@ -291,7 +311,7 @@ internal sealed class SettingsWindow : Window
     {
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 24, 0) };
         if (sectionTitle is not null) text.Children.Add(new TextBlock { Text = sectionTitle, FontSize = 11, Foreground = Brand.AccentBrush, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) });
-        text.Children.Add(new TextBlock { Text = item.Label, FontSize = 14.5, FontWeight = FontWeights.Medium, Foreground = Brush(Ink), TextWrapping = TextWrapping.Wrap });
+        text.Children.Add(new TextBlock { Text = item.Label, FontFamily = Brand.Font, FontSize = 14.5, FontWeight = FontWeights.Medium, Foreground = Brush(Ink), TextWrapping = TextWrapping.Wrap });
         if (item.Note is not null) text.Children.Add(new TextBlock { Text = item.Note, FontSize = 12.5, Foreground = Brush(Muted), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
 
         var grid = new Grid();
@@ -469,7 +489,10 @@ internal sealed class SettingsWindow : Window
         return box;
     }
 
-    /// <summary>The key as a password box, with Show, Test, Save and Remove; saved as DPAPI in <see cref="AssistantKey"/>, never in settings.ini.</summary>
+    /// <summary>
+    /// The key as a password box, with Show, Test, Save and Remove. Only Save (or Enter) stores it, and only once it works;
+    /// saved as DPAPI in <see cref="AssistantKey"/>, never in settings.ini.
+    /// </summary>
     private FrameworkElement ApiKeyFor(SettingItem item)
     {
         var passwordBox = new PasswordBox
@@ -497,42 +520,10 @@ internal sealed class SettingsWindow : Window
         AutomationProperties.SetName(textBox, item.Label);
 
         var status = new TextBlock { FontSize = 12.5, Foreground = Brush(Muted), Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
-        status.Text = AssistantKey.Exists ? "A key is stored for your Windows user." : "";
+        status.Text = _keyStatus ?? (AssistantKey.Exists ? "A key is stored for your Windows user." : "");
+        _keyStatus = null;
 
         string CurrentKey() => (textBox.Visibility == Visibility.Visible ? textBox.Text : passwordBox.Password).Trim();
-
-        var dirty = false;
-        passwordBox.PasswordChanged += (_, _) => dirty = true;
-        textBox.TextChanged += (_, _) => dirty = true;
-
-        void Save()
-        {
-            // Updates state in place rather than rebuilding the section: this can run from a control
-            // losing focus to one of this row's own buttons, and rebuilding mid-click would drop that click.
-            // Guarded by dirty so a blur-triggered save and the explicit Save button's own click (the blur
-            // from clicking it runs first) do not both save the same value.
-            if (!dirty) return;
-            var key = CurrentKey();
-            if (key.Length == 0) return;
-            try
-            {
-                AssistantKey.Save(key);
-            }
-            catch (Exception ex)
-            {
-                status.Text = ex.Message;
-                return;
-            }
-
-            dirty = false;
-            s_models = null;
-            s_modelsError = null;
-            status.Text = "A key is stored for your Windows user.";
-            EnsureModelsLoaded();
-        }
-
-        passwordBox.LostKeyboardFocus += (_, _) => Save();
-        textBox.LostKeyboardFocus += (_, _) => Save();
 
         var show = SmallButton("Show");
         show.Click += (_, _) =>
@@ -554,47 +545,92 @@ internal sealed class SettingsWindow : Window
         };
 
         var test = SmallButton("Test");
+        var save = SmallButton("Save");
+
+        // Lists the key's models off the UI thread (which proves the key works); on success runs worked, otherwise shows the error.
+        void Check(string key, Action<IReadOnlyList<GeminiModel>> worked)
+        {
+            test.IsEnabled = save.IsEnabled = false;
+            status.Text = "Checking the key…";
+            _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+            {
+                IReadOnlyList<GeminiModel>? models = null;
+                var error = "";
+                try
+                {
+                    models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    error = ex.Message;
+                }
+                finally
+                {
+                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+                    test.IsEnabled = save.IsEnabled = true;
+                }
+
+                if (models is null) status.Text = error;
+                else worked(models);
+            });
+        }
+
         test.Click += (_, _) =>
         {
-            // An empty box tests the already-stored key, so Test still works right after opening Settings.
-            var key = CurrentKey();
-            if (key.Length == 0) key = AssistantKey.Load() ?? "";
+            // Stores nothing. An empty box tests the stored key, so Test still works right after opening Settings.
+            var typed = CurrentKey();
+            var key = typed.Length > 0 ? typed : AssistantKey.Load() ?? "";
             if (key.Length == 0)
             {
                 status.Text = "Enter a key first.";
                 return;
             }
 
-            test.IsEnabled = false;
-            status.Text = "Testing…";
-            _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+            Check(key, models => status.Text = typed.Length > 0
+                ? $"Key works: {models.Count} models. Press Save to keep it."
+                : $"Stored key works: {models.Count} models.");
+        };
+
+        // Stores the typed key only after it works; a failing key stores nothing.
+        void Save()
+        {
+            if (!save.IsEnabled) return; // a check is already running
+            var key = CurrentKey();
+            if (key.Length == 0)
             {
-                string result;
+                status.Text = "Enter a key first.";
+                return;
+            }
+
+            Check(key, models =>
+            {
                 try
                 {
-                    var models = await GeminiModels.ListAsync(s_http, key, CancellationToken.None);
-                    result = $"Key works: {models.Count} models";
-                }
-                catch (GeminiException ex)
-                {
-                    result = ex.Message;
+                    AssistantKey.Save(key);
                 }
                 catch (Exception ex)
                 {
-                    result = ex.Message;
-                }
-                finally
-                {
-                    await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
-                    test.IsEnabled = true;
+                    status.Text = ex.Message;
+                    return;
                 }
 
-                status.Text = result;
+                // The check already fetched this key's models: the pickers fill from them without a second request.
+                s_models = models;
+                s_modelsError = null;
+                _keyStatus = $"Saved. Key works: {models.Count} models.";
+                RebuildCurrentView();
             });
-        };
+        }
 
-        var save = SmallButton("Save");
         save.Click += (_, _) => Save();
+        passwordBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) Save();
+        };
+        textBox.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) Save();
+        };
 
         var remove = SmallButton("Remove");
         remove.Click += (_, _) =>
@@ -795,7 +831,12 @@ internal sealed class SettingsWindow : Window
         {
             UserSettings.Save(new DidymaSettings());
             Close();
-            ShowSingle();
+            _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+            {
+                // Reopens once this modal window has finished closing, not nested inside it.
+                await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(alwaysYield: true);
+                ShowSingle();
+            });
         }));
         panel.Children.Add(buttons);
         return panel;
@@ -841,6 +882,65 @@ internal sealed class SettingsWindow : Window
         "<ControlTemplate TargetType='Thumb'><Border CornerRadius='4' Background='#3A3570' Margin='2,4'/></ControlTemplate>" +
         "</Thumb.Template></Thumb></Track.Thumb></Track>" +
         "</ControlTemplate></Setter.Value></Setter></Style>");
+
+    /// <summary>
+    /// Dark templates for every text box, password box and drop-down in the window, in place of the light system ones:
+    /// a violet border on keyboard focus, violet selection, and a dark list with readable items.
+    /// </summary>
+    private static ResourceDictionary InputStyles() => (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(
+        "<ResourceDictionary xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'>" +
+        "<ControlTemplate x:Key='Field' TargetType='Control'>" +
+        "<Border Name='Back' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6'>" +
+        "<ScrollViewer Name='PART_ContentHost' Focusable='False' HorizontalScrollBarVisibility='Hidden' VerticalScrollBarVisibility='Hidden'/></Border>" +
+        "<ControlTemplate.Triggers>" +
+        "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Back' Property='BorderBrush' Value='#3A3570'/></Trigger>" +
+        "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Back' Property='BorderBrush' Value='#8C7BFF'/></Trigger>" +
+        "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='Back' Property='Opacity' Value='0.5'/></Trigger>" +
+        "</ControlTemplate.Triggers></ControlTemplate>" +
+        "<Style TargetType='TextBox'><Setter Property='SelectionBrush' Value='#8C7BFF'/><Setter Property='Template' Value='{StaticResource Field}'/></Style>" +
+        "<Style TargetType='PasswordBox'><Setter Property='SelectionBrush' Value='#8C7BFF'/><Setter Property='Template' Value='{StaticResource Field}'/></Style>" +
+        "<Style TargetType='ComboBox'>" +
+        "<Setter Property='MaxDropDownHeight' Value='280'/>" +
+        "<Setter Property='ItemContainerStyle'><Setter.Value><Style TargetType='ComboBoxItem'>" +
+        "<Setter Property='Foreground' Value='#F4F1FF'/><Setter Property='Padding' Value='8,5'/>" +
+        "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ComboBoxItem'>" +
+        "<Border Name='Back' Background='Transparent' CornerRadius='4' Padding='{TemplateBinding Padding}'><ContentPresenter/></Border>" +
+        "<ControlTemplate.Triggers>" +
+        "<Trigger Property='IsSelected' Value='True'><Setter TargetName='Back' Property='Background' Value='#362E7E'/></Trigger>" +
+        "<Trigger Property='IsHighlighted' Value='True'><Setter TargetName='Back' Property='Background' Value='#2A2462'/></Trigger>" +
+        "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style></Setter.Value></Setter>" +
+        "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ComboBox'>" +
+        "<Grid Name='Root'>" +
+        "<ToggleButton Name='Toggle' Focusable='False' ClickMode='Press' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'" +
+        " IsChecked='{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>" +
+        "<ToggleButton.Template><ControlTemplate TargetType='ToggleButton'>" +
+        "<Border Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6'>" +
+        "<Path Data='M0,0 L4,4 L8,0' Stroke='#A9A3D6' StrokeThickness='1.5' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,11,0'/>" +
+        "</Border></ControlTemplate></ToggleButton.Template></ToggleButton>" +
+        "<ContentPresenter Name='Selected' IsHitTestVisible='False' Content='{TemplateBinding SelectionBoxItem}' ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}' Margin='10,6,30,6' VerticalAlignment='Center'/>" +
+        "<TextBox Name='PART_EditableTextBox' Visibility='Hidden' Margin='1,1,28,1' Padding='7,5,2,5' Background='Transparent' BorderThickness='0' VerticalContentAlignment='Center'" +
+        " Foreground='{TemplateBinding Foreground}' CaretBrush='#8C7BFF' SelectionBrush='#8C7BFF' IsReadOnly='{Binding IsReadOnly, RelativeSource={RelativeSource TemplatedParent}}'/>" +
+        "<Popup Name='PART_Popup' Placement='Bottom' VerticalOffset='2' Focusable='False' AllowsTransparency='False' IsOpen='{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}'>" +
+        "<Border Background='#1D1944' BorderBrush='#3A3570' BorderThickness='1' MaxHeight='{TemplateBinding MaxDropDownHeight}' MinWidth='{Binding ActualWidth, ElementName=Root}'>" +
+        "<ScrollViewer Padding='3' VerticalScrollBarVisibility='Auto'><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Contained'/></ScrollViewer>" +
+        "</Border></Popup></Grid>" +
+        "<ControlTemplate.Triggers>" +
+        "<Trigger Property='IsEditable' Value='True'><Setter TargetName='PART_EditableTextBox' Property='Visibility' Value='Visible'/><Setter TargetName='Selected' Property='Visibility' Value='Hidden'/></Trigger>" +
+        "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Toggle' Property='BorderBrush' Value='#3A3570'/></Trigger>" +
+        "<Trigger Property='IsKeyboardFocusWithin' Value='True'><Setter TargetName='Toggle' Property='BorderBrush' Value='#8C7BFF'/></Trigger>" +
+        "<Trigger Property='IsEnabled' Value='False'><Setter TargetName='Root' Property='Opacity' Value='0.5'/></Trigger>" +
+        "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>" +
+        "</ResourceDictionary>");
+
+    /// <summary>Rounds the window's corners on Windows 11; older Windows refuses the attribute and keeps them square.</summary>
+    private void RoundCorners()
+    {
+        var round = 2; // DWMWCP_ROUND
+        _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     /// <summary>A border that shows its content, lightens on hover and shows keyboard focus.</summary>
     private static ControlTemplate FlatButton()
@@ -919,7 +1019,7 @@ internal sealed class SettingsWindow : Window
             glyph.Margin = new Thickness(0, 0, 12, 0);
             DockPanel.SetDock(glyph, Dock.Left);
             row.Children.Add(glyph);
-            row.Children.Add(new TextBlock { Text = text, FontSize = 14, Foreground = Brush(Ink), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = text, FontFamily = Brand.Font, FontSize = 14, Foreground = Brush(Ink), VerticalAlignment = VerticalAlignment.Center });
             Content = row;
             HorizontalContentAlignment = HorizontalAlignment.Stretch;
             Padding = new Thickness(0, 8, 8, 8);
