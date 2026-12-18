@@ -1,0 +1,66 @@
+using System;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Didyma.Core.Search;
+using Xunit;
+
+namespace Didyma.Core.Tests.Search;
+
+public class CodeIndexSqlTests
+{
+    [Fact]
+    public void Modules_sets_read_uncommitted_and_reads_every_kind_of_code()
+    {
+        var sql = CodeIndexSql.Modules;
+        Assert.Contains("READ UNCOMMITTED", sql);
+        Assert.Contains("sys.sql_modules", sql);
+        Assert.Contains("parent_class = 0", sql);
+        Assert.Contains("sys.check_constraints", sql);
+        Assert.Contains("sys.default_constraints", sql);
+        Assert.Contains("sys.computed_columns", sql);
+    }
+
+    [Fact]
+    public void ModifyDates_covers_the_same_sources_without_definitions()
+    {
+        var sql = CodeIndexSql.ModifyDates;
+        Assert.Contains("READ UNCOMMITTED", sql);
+        Assert.Contains("parent_class = 0", sql);
+        Assert.Contains("sys.check_constraints", sql);
+        Assert.Contains("sys.default_constraints", sql);
+        Assert.Contains("sys.computed_columns", sql);
+        Assert.DoesNotContain("definition", sql);
+    }
+
+    [Fact]
+    public void Jobs_reads_sysjobs_and_sysjobsteps()
+    {
+        var sql = CodeIndexSql.Jobs;
+        Assert.Contains("READ UNCOMMITTED", sql);
+        Assert.Contains("msdb.dbo.sysjobs", sql);
+        Assert.Contains("msdb.dbo.sysjobsteps", sql);
+    }
+
+    [Fact]
+    public void ModulesById_is_just_the_isolation_statement_for_no_ids()
+    {
+        var sql = CodeIndexSql.ModulesById(Array.Empty<int>());
+        Assert.DoesNotContain("SELECT", sql);
+        Assert.Contains("READ UNCOMMITTED", sql);
+    }
+
+    [Fact]
+    public void ModulesById_filters_by_id_and_batches_at_500()
+    {
+        var sql = CodeIndexSql.ModulesById(Enumerable.Range(1, 1200));
+        Assert.Equal(3, Regex.Matches(sql, @"WHERE object_id IN \(").Count);
+        Assert.Contains("1,2,3", sql);
+    }
+
+    [Fact]
+    public void ModulesById_deduplicates_ids()
+    {
+        var sql = CodeIndexSql.ModulesById(new[] { 1, 1, 1 });
+        Assert.Single(Regex.Matches(sql, @"WHERE object_id IN \("));
+    }
+}
