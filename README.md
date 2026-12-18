@@ -53,8 +53,11 @@ Coming next: an AI assistant beside the editor that writes and refines queries w
 
 ## Install
 
-**Setup program** — download `Didyma-Setup.exe` from Releases and run it. It finds every SSMS 22 on
-the machine, waits for SSMS to close, and installs for your Windows user only (no administrator rights).
+**Setup program** — download [`Didyma-Setup.exe`](https://github.com/umutkocak/Didyma/releases/latest/download/Didyma-Setup.exe)
+from the [latest release](https://github.com/umutkocak/Didyma/releases/latest) and run it; no need to
+clone or build anything. It finds every SSMS 22 on the machine, waits for SSMS to close, and installs
+for your Windows user only (no administrator rights). Each release also carries `Didyma.vsix` and its
+release notes.
 
 <p align="center"><img src="assets/readme/setup-welcome.png" alt="Didyma setup" width="760"></p>
 
@@ -174,7 +177,8 @@ feature switches itself off and SSMS keeps working.
 ## Contributing
 
 What changed in each release, and what a patch, minor or major version means, is in
-[CHANGELOG.md](CHANGELOG.md).
+[CHANGELOG.md](CHANGELOG.md). `tools/publish-release.ps1` builds a tagged version and publishes it as a
+GitHub release with `Didyma-Setup.exe`, `Didyma.vsix` and that version's changelog as its notes.
 
 Issues and pull requests are welcome. Please keep `dotnet test` green and add a test with every change
 to `Didyma.Core`. Commit messages follow Conventional Commits with a leading emoji
@@ -183,6 +187,8 @@ to `Didyma.Core`. Commit messages follow Conventional Commits with a leading emo
 ## License
 
 MIT — see [LICENSE](LICENSE). Third-party credits are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Didyma is developed by Umut Koçak.
 
 Didyma is an independent project. It is not affiliated with or endorsed by Microsoft or by any vendor
 of commercial SSMS add-ins. SQL Server and SQL Server Management Studio are trademarks of Microsoft.
