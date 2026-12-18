@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using Didyma.Core.Assistant;
 using Didyma.Core.Completion;
 
 namespace Didyma.Core.Settings;
@@ -91,8 +92,23 @@ public sealed class DidymaSettings
     public int AutosaveSeconds { get => _autosaveSeconds; set => _autosaveSeconds = Math.Max(5, Math.Min(3600, value)); }
     public bool OfferRestoreAfterCrash { get; set; } = true;
 
+    /// <summary>The Gemini model for the live voice session.</summary>
+    public string AssistantVoiceModel { get; set; } = "gemini-3.8-live";
+    /// <summary>The Gemini model for typed questions.</summary>
+    public string AssistantTextModel { get; set; } = "gemini-3.8-flash";
+    /// <summary>The voice's name; empty uses the model's default voice.</summary>
+    public string AssistantVoice { get; set; } = "";
+    /// <summary>Whether the assistant answers out loud.</summary>
+    public bool AssistantSpeak { get; set; } = true;
+    /// <summary>How much of the workspace the assistant may read.</summary>
+    public AssistantDataLevel AssistantData { get; set; } = AssistantDataLevel.NamesAndChecks;
+    /// <summary>When the assistant may run a statement.</summary>
+    public AssistantRunMode AssistantRunMode { get; set; } = AssistantRunMode.AskEveryTime;
+
     public CompletionOptions CompletionOptions => new(AutoAlias, UpperCaseAlias, AliasWithAs, JoinsByNaming, LinkedServers, QualifyColumns, DotAfterContainer, AddNoLock, AliasRules, QualifyOnlyAmbiguous);
     public TabOptions TabOptions => new(TabStar, TabInsert, TabSnippets, TabExec);
+    /// <summary>The data level and run mode as the assistant's tools read them.</summary>
+    public AssistantOptions AssistantOptions => new(AssistantData, AssistantRunMode);
 
     public DidymaSettings Clone() => (DidymaSettings)MemberwiseClone();
 
