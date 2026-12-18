@@ -111,6 +111,9 @@ internal sealed class SsmsAssistantHost : IAssistantHost
                 case WriteMode.ReplaceStatement:
                     target = statement is null ? new Span(caret, 0) : Span.FromBounds(statement.Start, statement.End);
                     break;
+                case WriteMode.ReplaceAll:
+                    target = new Span(0, snapshot.Length);
+                    break;
                 default:
                     // On new lines after the line the caret's statement ends on, a blank line between.
                     var line = snapshot.GetLineFromPosition(statement?.End ?? caret);

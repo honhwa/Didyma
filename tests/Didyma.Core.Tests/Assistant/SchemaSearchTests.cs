@@ -23,6 +23,62 @@ public class SchemaSearchTests
     public void Spoken_or_typed_shorthand_finds_the_table(string text) =>
         Assert.Equal("AeroOps.ops.FlightLeg", (string)SchemaSearch.Find(Catalogs, text, "table")[0]["name"]!);
 
+    [Theory]
+    [InlineData("arrow ops archive", null)]
+    [InlineData("arrow ops archive", "database")]
+    [InlineData("Aero Ops Archiv", null)]
+    [InlineData("airo ops arşiv", null)]
+    public void A_name_garbled_by_speech_still_finds_the_database(string text, string? kind) =>
+        Assert.Equal("AeroOpsArchive", (string)SchemaSearch.Find(Catalogs, text, kind)[0]["name"]!);
+
+    [Fact]
+    public void A_similar_name_says_so()
+    {
+        var hits = SchemaSearch.Find(Catalogs, "arrow ops archive", null);
+
+        Assert.Equal("similar", (string)hits[0]["match"]!);
+        Assert.Equal("AeroOps", (string)hits[1]["name"]!); // the next best, still offered
+    }
+
+    [Theory]
+    [InlineData("flight legs", "AeroOps.ops.FlightLeg")]
+    [InlineData("flayt leg", "AeroOps.ops.FlightLeg")]
+    [InlineData("the passengers", "AeroOps.crm.Passenger")]
+    [InlineData("air kraft", "AeroOps.fleet.Aircraft")]
+    public void Spoken_words_close_to_a_table_name_find_it_first(string text, string expected) =>
+        Assert.Equal(expected, (string)SchemaSearch.Find(Catalogs, text, "table")[0]["name"]!);
+
+    [Fact]
+    public void Structural_matches_stay_ahead_of_similar_names()
+    {
+        var hits = SchemaSearch.Find(Catalogs, "AOA", null);
+
+        Assert.Equal("initials", (string)hits[0]["match"]!);
+        Assert.Equal("AeroOpsArchive", (string)hits[0]["name"]!);
+    }
+
+    [Fact]
+    public void Overview_names_the_databases_and_the_current_databases_tables()
+    {
+        var text = SchemaSearch.Overview(Catalogs, "AeroOps");
+
+        Assert.Contains("Databases on this server: AeroOps, AeroOpsArchive.", text);
+        Assert.Contains("database is AeroOps", text);
+        Assert.Contains("crm.Passenger, fleet.Aircraft, ops.FlightLeg", text);
+    }
+
+    [Fact]
+    public void Overview_of_a_large_database_gives_its_schemas_and_a_count_instead_of_every_table()
+    {
+        var objects = Enumerable.Range(0, 301).Select(i => new DbObject(i % 2 == 0 ? "ops" : "crm", "Table" + i, ObjectKind.Table, Array.Empty<ColumnInfo>())).ToList();
+        var catalogs = new[] { new DatabaseCatalog("AeroOps", objects, Array.Empty<ForeignKey>()), new DatabaseCatalog("AeroOpsArchive", Array.Empty<DbObject>(), Array.Empty<ForeignKey>()) };
+
+        var text = SchemaSearch.Overview(catalogs, "AeroOps");
+
+        Assert.Contains("301 tables and views in the schemas crm, ops", text);
+        Assert.DoesNotContain("Table1", text);
+    }
+
     [Fact]
     public void Kind_filters_and_results_name_the_match()
     {

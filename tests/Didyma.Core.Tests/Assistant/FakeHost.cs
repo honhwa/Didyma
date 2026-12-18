@@ -57,8 +57,8 @@ internal sealed class FakeHost : IAssistantHost
     public Task<bool> WriteSqlAsync(string windowId, string sql, WriteMode mode)
     {
         Writes.Add((sql, mode));
-        // Like the editor: the written statement now stands in the window's text.
-        if (Editor is not null) Editor = Editor with { Text = Editor.Text + "\r\n" + sql };
+        // Like the editor: the written statement now stands in the window's text, or is all of it.
+        if (Editor is not null) Editor = Editor with { Text = mode == WriteMode.ReplaceAll ? sql : Editor.Text + "\r\n" + sql };
         return Task.FromResult(true);
     }
 

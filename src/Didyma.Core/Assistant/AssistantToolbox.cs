@@ -104,6 +104,7 @@ public sealed class AssistantToolbox
             if (editor is null) return Error(NoWindow);
             return name switch
             {
+                "list_databases" => await ListDatabasesAsync(editor, ct).ConfigureAwait(false),
                 "find_objects" => await FindObjectsAsync(editor, args, ct).ConfigureAwait(false),
                 "describe_table" => await DescribeTableAsync(editor, args, ct).ConfigureAwait(false),
                 "read_editor" => ReadEditor(editor, options.Data),
@@ -120,6 +121,13 @@ public sealed class AssistantToolbox
             // A host error can quote a data value (a conversion error does): below level 3 mask it as run messages are.
             return Error(options?.Data == AssistantDataLevel.Results ? ex.Message : RunOutcome.Mask(ex.Message));
         }
+    }
+
+    private async Task<JObject> ListDatabasesAsync(EditorState editor, CancellationToken ct)
+    {
+        if (editor.Server is null) return Error(NotConnected);
+        var catalogs = await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false);
+        return new JObject { ["current"] = editor.Database, ["databases"] = new JArray(catalogs.Select(c => c.Name)) };
     }
 
     private async Task<JObject> FindObjectsAsync(EditorState editor, JObject args, CancellationToken ct)
@@ -163,23 +171,25 @@ public sealed class AssistantToolbox
 
     private async Task<JObject> WriteSqlAsync(EditorState editor, JObject args, AssistantOptions options, CancellationToken ct)
     {
-        var sql = (string?)args["sql"];
-        if (string.IsNullOrWhiteSpace(sql)) return Error("sql is required");
+        var sql = (string?)args["sql"] ?? "";
         WriteMode? mode = (string?)args["mode"] switch
         {
             "insert" => WriteMode.Insert,
             "replace_statement" => WriteMode.ReplaceStatement,
             "replace_selection" => WriteMode.ReplaceSelection,
+            "replace_all" => WriteMode.ReplaceAll,
             _ => null,
         };
-        if (mode is null) return Error("mode must be insert, replace_statement or replace_selection");
+        if (mode is null) return Error("mode must be insert, replace_statement, replace_selection or replace_all");
+        var clear = string.IsNullOrWhiteSpace(sql);
+        if (clear && mode != WriteMode.ReplaceAll) return Error("sql is required");
 
-        if (!await _host.WriteSqlAsync(editor.WindowId, sql!, mode.Value).ConfigureAwait(false)) return Error("The SQL could not be written to the query window");
+        if (!await _host.WriteSqlAsync(editor.WindowId, sql, mode.Value).ConfigureAwait(false)) return Error("The SQL could not be written to the query window");
         Raise("written", sql, null, editor.WindowId);
 
         var result = new JObject { ["written"] = true };
-        // Write-only declares no run argument; one sent anyway is ignored.
-        if (options.RunMode == AssistantRunMode.WriteOnly || (bool?)args["run"] != true) return result;
+        // Write-only declares no run argument; one sent anyway is ignored. A cleared window has nothing to run.
+        if (options.RunMode == AssistantRunMode.WriteOnly || (bool?)args["run"] != true || clear) return result;
         if (!ReadOnlySql.IsReadOnly(sql!)) return NotRun(result, editor.WindowId, sql!, "Not run: changes data");
         if (editor.Server is null) return NotRun(result, editor.WindowId, sql!, NotConnected);
 
@@ -378,24 +388,28 @@ public sealed class AssistantToolbox
         var canRun = options.RunMode != AssistantRunMode.WriteOnly;
         var write = new JObject
         {
-            ["sql"] = Parameter("STRING", "The T-SQL to write."),
-            ["mode"] = Parameter("STRING", "insert: a new statement after the one at the caret; replace_statement: in place of the statement at the caret; replace_selection: in place of the selected text.",
-                "insert", "replace_statement", "replace_selection"),
+            ["sql"] = Parameter("STRING", "The T-SQL to write; empty only with replace_all, to clear the window."),
+            ["mode"] = Parameter("STRING", "insert: a new statement after the one at the caret; replace_statement: in place of the statement at the caret; " +
+                "replace_selection: in place of the selected text; replace_all: in place of the window's whole text (empty sql clears it).",
+                "insert", "replace_statement", "replace_selection", "replace_all"),
         };
         if (canRun) write["run"] = Parameter("BOOLEAN", "Run it after writing. Only read-only statements run, and the user may have to confirm first.");
 
         var tools = new JArray
         {
-            Tool("find_objects", "Call before naming any database, table, view, procedure or function; resolves spoken or typed shorthand, initials and words to up to 10 candidates with three-part names.",
+            Tool("list_databases", "The names of every database on the active query window's server, and the window's current database."),
+            Tool("find_objects", "Call before naming any database, table, view, procedure or function; resolves spoken or typed shorthand, initials, words and " +
+                                 "names garbled by speech recognition to up to 10 candidates with three-part names, best first.",
                 new JObject
                 {
-                    ["text"] = Parameter("STRING", "The name as the user said or typed it."),
+                    ["text"] = Parameter("STRING", "The name as the user said or typed it, words as heard."),
                     ["kind"] = Parameter("STRING", "Only objects of this kind.", "database", "table", "view", "synonym", "procedure", "function"),
                 }, "text"),
             Tool("describe_table", "Call before writing SQL against a table or view: its columns (type, key, description, classification), description and foreign keys.",
                 new JObject { ["name"] = Parameter("STRING", "A one-, two- or three-part name, as find_objects returned it.") }, "name"),
             Tool("read_editor", "Reads the active query window: server, current database, its text, the selection, the statement at the caret and the last run's outcome. Call when the user refers to the query, the editor or the last run."),
-            Tool("write_sql", "Writes T-SQL into the active query window as one undo step and selects it. Use for every query you write; never put SQL in your answer.", write, "sql", "mode"),
+            Tool("write_sql", "Writes T-SQL into the active query window as one undo step and selects it. Use for every query you write, and to change or clear " +
+                              "the window's text when the user asks; never put SQL in your answer.", write, "sql", "mode"),
         };
         if (canRun) tools.Add(Tool("run_pending", "Runs the statement that waits for confirmation. Call only after the user said yes to running it."));
         if (options.Data >= AssistantDataLevel.NamesAndChecks)

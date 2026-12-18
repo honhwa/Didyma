@@ -17,6 +17,9 @@ public enum WriteMode
 
     /// <summary>In place of the selected text.</summary>
     ReplaceSelection,
+
+    /// <summary>In place of the window's whole text; empty SQL clears the window.</summary>
+    ReplaceAll,
 }
 
 /// <summary>The active query window as the assistant sees it.</summary>

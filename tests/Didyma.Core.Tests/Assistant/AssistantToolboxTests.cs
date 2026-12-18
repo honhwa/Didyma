@@ -16,6 +16,7 @@ public class AssistantToolboxTests
     {
         var names = Names(new AssistantOptions(AssistantDataLevel.NamesOnly, AssistantRunMode.WriteOnly));
         Assert.DoesNotContain("sample_values", names); Assert.DoesNotContain("read_results", names); Assert.DoesNotContain("run_pending", names);
+        Assert.Contains("list_databases", names); // names are level-1 data
         Assert.Contains("read_results", Names(new AssistantOptions(AssistantDataLevel.Results, AssistantRunMode.AskEveryTime)));
 
         var writeOnly = new AssistantToolbox(new FakeHost(), () => new AssistantOptions(AssistantDataLevel.NamesOnly, AssistantRunMode.WriteOnly)).Declarations();
@@ -297,6 +298,59 @@ public class AssistantToolboxTests
         Assert.Single(host.Writes);
         Assert.Empty(host.Runs);
         Assert.Null(result["run"]);
+    }
+
+    [Fact]
+    public async Task Replace_all_writes_the_whole_query_window_and_empty_sql_clears_it()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        var actions = new List<AssistantAction>();
+        box.ActionTaken += actions.Add;
+
+        var replaced = await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "replace_all", run: false), default);
+        var cleared = await box.InvokeAsync("write_sql", Args(sql: "", mode: "replace_all", run: true), default);
+
+        Assert.True((bool)replaced["written"]!);
+        Assert.True((bool)cleared["written"]!);
+        Assert.Null(cleared["run"]); // nothing to run
+        Assert.Equal(new[] { ("SELECT * FROM ops.FlightLeg", WriteMode.ReplaceAll), ("", WriteMode.ReplaceAll) }, host.Writes);
+        Assert.Equal("", host.Editor!.Text);
+        Assert.Empty(host.Runs);
+        Assert.Equal(new[] { "written", "written" }, actions.Select(a => a.Kind));
+    }
+
+    [Theory]
+    [InlineData("insert")]
+    [InlineData("replace_statement")]
+    [InlineData("replace_selection")]
+    public async Task Only_replace_all_takes_empty_sql(string mode)
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+
+        var result = await box.InvokeAsync("write_sql", Args(sql: " ", mode: mode, run: false), default);
+
+        Assert.Equal("sql is required", (string)result["error"]!);
+        Assert.Empty(host.Writes);
+    }
+
+    [Fact]
+    public void Write_sql_declares_replace_all_at_every_level()
+    {
+        var write = new AssistantToolbox(new FakeHost(), () => new AssistantOptions(AssistantDataLevel.NamesOnly, AssistantRunMode.WriteOnly)).Declarations()
+            .Single(d => (string)d["name"]! == "write_sql");
+
+        Assert.Contains("replace_all", write["parameters"]!["properties"]!["mode"]!["enum"]!.Select(v => (string)v!));
+    }
+
+    [Fact]
+    public async Task List_databases_names_every_database_of_the_server_and_the_current_one()
+    {
+        var (box, _) = Toolbox(AssistantRunMode.WriteOnly, AssistantDataLevel.NamesOnly);
+
+        var result = await box.InvokeAsync("list_databases", new JObject(), default);
+
+        Assert.Equal("AeroOps", (string)result["current"]!);
+        Assert.Equal(new[] { "AeroOps", "AeroOpsArchive" }, result["databases"]!.Select(d => (string)d!));
     }
 
     [Fact]
