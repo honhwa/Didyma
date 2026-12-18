@@ -27,8 +27,10 @@ public sealed record RunOutcome(bool Succeeded, int? ErrorNumber, int? Severity,
     /// <summary>
     /// A run as SSMS reported it: <paramref name="result"/> is its ScriptExecutionResult as text (Success,
     /// Failure, Cancel, Timeout, Halted, several joined by commas, or "" when unknown) and <paramref name="messages"/>
-    /// its Messages tab. Each "Msg N, Level L (above 10), …" header starts an error that runs to a blank
-    /// line or the next header; the first gives the number and severity, all of them the message.
+    /// its Messages tab. Each "Msg N, Level L (above 10), …" header starts an error; the first gives the
+    /// number and severity, and each header with the one line after it makes the message. Any other text
+    /// (PRINT output, a localized SSMS's errors) is not in the message: it may hold data, so only
+    /// <see cref="AllMessages"/>, which level 3 alone sees, has it.
     /// </summary>
     public static RunOutcome FromSsms(string result, string? messages, IReadOnlyList<ResultShape> resultSets)
     {
@@ -42,9 +44,9 @@ public sealed record RunOutcome(bool Succeeded, int? ErrorNumber, int? Severity,
 
             number ??= int.Parse(header.Groups["number"].Value);
             severity ??= int.Parse(header.Groups["level"].Value);
-            var error = new List<string> { lines[i] };
-            while (i + 1 < lines.Length && lines[i + 1].Trim().Length > 0 && !ErrorHeader.IsMatch(lines[i + 1])) error.Add(lines[++i]);
-            errors.Add(string.Join("\n", error));
+            var error = lines[i];
+            if (i + 1 < lines.Length && lines[i + 1].Trim().Length > 0 && !ErrorHeader.IsMatch(lines[i + 1])) error += "\n" + lines[++i];
+            errors.Add(error);
         }
 
         bool Has(string flag) => result.IndexOf(flag, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -54,7 +56,7 @@ public sealed record RunOutcome(bool Succeeded, int? ErrorNumber, int? Severity,
             : succeeded ? null
             : Has("Cancel") ? "The run was cancelled"
             : Has("Timeout") ? "The run timed out"
-            : all ?? "The run failed";
+            : "The run failed";
         return new RunOutcome(succeeded, number, severity, message, resultSets, all);
     }
 

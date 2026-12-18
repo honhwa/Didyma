@@ -28,8 +28,9 @@ public enum WriteMode
 /// <param name="CaretStatement">The statement at the caret.</param>
 /// <param name="LastRun">The outcome of the window's last run, whoever started it.</param>
 /// <param name="Environment">The environment Didyma's rules give the server and database; null when no rule matches.</param>
+/// <param name="LastRunByAssistant">The window's last run was one the assistant started (<see cref="IAssistantHost.RunAsync"/>), not the user's.</param>
 public sealed record EditorState(string WindowId, string? Server, string? Database, string Text, string? Selection, string? CaretStatement,
-    RunOutcome? LastRun, ServerEnvironment? Environment);
+    RunOutcome? LastRun, ServerEnvironment? Environment, bool LastRunByAssistant = false);
 
 /// <summary>One distinct value of a column and how often it occurs in the sampled rows.</summary>
 public sealed record SampleValue(string? Value, long Count);
@@ -49,7 +50,11 @@ public interface IAssistantHost
     /// <summary>Selects and runs <paramref name="statement"/> as Didyma runs one statement; null when it is still running after 60 seconds.</summary>
     Task<RunOutcome?> RunAsync(string windowId, string statement, CancellationToken ct);
 
-    /// <summary>The catalogs of the window's server, the window's current database first; databases not yet loaded are loaded, waiting at most 5 seconds.</summary>
+    /// <summary>
+    /// The catalogs of the window's server: the window's current database first (waiting at most 5 seconds for it to
+    /// load), then every other database already read, then the rest by name only (no objects yet), so a database can
+    /// still be found by its name.
+    /// </summary>
     Task<IReadOnlyList<DatabaseCatalog>> CatalogsAsync(string windowId, CancellationToken ct);
 
     /// <summary>

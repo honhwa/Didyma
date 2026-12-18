@@ -72,7 +72,7 @@ public class RunOutcomeTests
     }
 
     [Fact]
-    public void From_ssms_takes_the_first_error_and_every_error_text()
+    public void From_ssms_takes_the_first_error_and_each_errors_first_line()
     {
         const string messages = "(3 rows affected)\r\nMsg 2628, Level 16, State 1, Line 4\r\nString or binary data would be truncated in table 'AeroOps.crm.Booking'.\r\n" +
                                 "The statement has been terminated.\r\nMsg 208, Level 16, State 1, Procedure crm.AddBooking, Line 9 [Batch Start Line 0]\r\n" +
@@ -84,7 +84,7 @@ public class RunOutcomeTests
         Assert.False(o.Succeeded);
         Assert.Equal(2628, o.ErrorNumber);
         Assert.Equal(16, o.Severity);
-        Assert.Equal("Msg 2628, Level 16, State 1, Line 4\nString or binary data would be truncated in table 'AeroOps.crm.Booking'.\nThe statement has been terminated.\n" +
+        Assert.Equal("Msg 2628, Level 16, State 1, Line 4\nString or binary data would be truncated in table 'AeroOps.crm.Booking'.\n" +
                      "Msg 208, Level 16, State 1, Procedure crm.AddBooking, Line 9 [Batch Start Line 0]\nInvalid object name 'crm.Bookings'.", o.Message);
         Assert.Equal(messages.Trim(), o.AllMessages);
         Assert.Same(shapes, o.ResultSets);
@@ -103,10 +103,24 @@ public class RunOutcomeTests
     }
 
     [Theory]
+    [InlineData("Halted", "Customer John Smith paid late")]
+    [InlineData("Failure", "Msg 245, Level 16, State 1, Line 3\nConversion failed when converting the varchar value 'x' to data type int.\nCustomer John Smith paid late")]
+    public void Printed_text_never_reaches_the_model_below_level_three(string result, string messages)
+    {
+        var o = RunOutcome.FromSsms(result, messages, Array.Empty<ResultShape>());
+
+        var level1 = o.ToJson(AssistantDataLevel.NamesOnly).ToString();
+        Assert.DoesNotContain("John Smith", level1);
+        Assert.Contains(o.ErrorNumber is null ? "The run failed" : "Conversion failed", level1);
+        Assert.Contains("John Smith", o.ToJson(AssistantDataLevel.Results).ToString());
+    }
+
+    [Theory]
     [InlineData("", "Msg 208, Level 16, State 1, Line 1\nInvalid object name 'ops.FlightLegs'.", false, 208, "Msg 208, Level 16, State 1, Line 1\nInvalid object name 'ops.FlightLegs'.")]
     [InlineData("Success", "Msg 50000, Level 10, State 1, Line 1\nJust a note.", true, null, null)]
     [InlineData("Cancel", "Query was canceled by user.", false, null, "The run was cancelled")]
-    [InlineData("Failure", "A transport-level error has occurred.", false, null, "A transport-level error has occurred.")]
+    [InlineData("Failure", "A transport-level error has occurred.", false, null, "The run failed")]
+    [InlineData("Halted", "Meldung 208, Ebene 16, Status 1, Zeile 1\nUngültiger Objektname 'crm.Kunde'.", false, null, "The run failed")]
     [InlineData("Failure", null, false, null, "The run failed")]
     [InlineData("", "Msg -2, Level 11, State 0, Line 0\nExecution Timeout Expired.", false, -2, "Msg -2, Level 11, State 0, Line 0\nExecution Timeout Expired.")]
     [InlineData("Timeout", null, false, null, "The run timed out")]

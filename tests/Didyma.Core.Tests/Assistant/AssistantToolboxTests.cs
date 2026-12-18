@@ -145,6 +145,36 @@ public class AssistantToolboxTests
     }
 
     [Fact]
+    public async Task Pending_run_refuses_a_confirmation_of_another_statement()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+        box.UserTurn();
+
+        var other = await box.InvokeAsync("run_pending", new JObject { ["sql"] = "SELECT * FROM fleet.Aircraft" }, default);
+        Assert.Contains("changed", (string)other["error"]!);
+        Assert.Empty(host.Runs);
+
+        var same = await box.InvokeAsync("run_pending", new JObject { ["sql"] = "SELECT * FROM ops.FlightLeg" }, default);
+        Assert.Equal("ran", (string)same["run"]!);
+    }
+
+    [Fact]
+    public async Task A_data_level_lowered_during_a_run_applies_to_its_outcome()
+    {
+        var host = new FakeHost();
+        var options = new AssistantOptions(AssistantDataLevel.Results, AssistantRunMode.AskOnProduction);
+        var box = new AssistantToolbox(host, () => options);
+        host.RunResult = new RunOutcome(false, 245, 16, "Conversion failed when converting the varchar value 'Jane' to data type int.", Array.Empty<ResultShape>(), AllMessages: "Jane");
+        host.OnRun = () => options = options with { Data = AssistantDataLevel.NamesOnly };
+
+        var result = await box.InvokeAsync("write_sql", Args(sql: "SELECT * FROM ops.FlightLeg", mode: "insert", run: true), default);
+
+        Assert.Equal("ran", (string)result["run"]!);
+        Assert.DoesNotContain("Jane", result.ToString());
+    }
+
+    [Fact]
     public async Task Pending_run_refuses_after_the_run_mode_became_write_only()
     {
         var host = new FakeHost();
@@ -349,6 +379,33 @@ public class AssistantToolboxTests
         var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
 
         Assert.Equal("(classified)", (string)result["rows"]![0]![0]!);
+    }
+
+    [Fact]
+    public async Task Read_results_after_a_users_run_masks_columns_named_like_any_classified_column()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
+        host.Editor = host.Editor! with { Text = "" };
+        host.Results = new ResultRows(new[] { "Email", "FullName" }, new[] { new string?[] { "jane@example.com", "Jane Doe" } });
+
+        var result = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
+
+        Assert.Equal(new[] { "jane@example.com", "(classified)" }, result["rows"]![0]!.Select(v => (string)v!));
+    }
+
+    [Fact]
+    public async Task Read_results_after_the_assistants_own_run_masks_by_its_tables()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskOnProduction, AssistantDataLevel.Results);
+        await box.InvokeAsync("write_sql", Args(sql: "SELECT Origin AS FullName FROM ops.FlightLeg", mode: "insert", run: true), default);
+        host.Results = new ResultRows(new[] { "FullName" }, new[] { new string?[] { "IST" } });
+
+        var own = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
+        host.Editor = host.Editor! with { LastRunByAssistant = false }; // the user ran something since
+        var users = await box.InvokeAsync("read_results", new JObject { ["max_rows"] = 10 }, default);
+
+        Assert.Equal("IST", (string)own["rows"]![0]![0]!);
+        Assert.Equal("(classified)", (string)users["rows"]![0]![0]!);
     }
 
     [Theory]

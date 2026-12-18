@@ -62,9 +62,15 @@ internal sealed class FakeHost : IAssistantHost
         return Task.FromResult(true);
     }
 
+    /// <summary>Called while a run is going, as the user may change settings meanwhile.</summary>
+    public Action? OnRun { get; set; }
+
     public Task<RunOutcome?> RunAsync(string windowId, string statement, CancellationToken ct)
     {
         Runs.Add(statement);
+        OnRun?.Invoke();
+        // Like SSMS: the window's last run is now the assistant's.
+        if (Editor is not null) Editor = Editor with { LastRun = RunResult, LastRunByAssistant = true };
         return Task.FromResult<RunOutcome?>(RunResult);
     }
 

@@ -94,7 +94,7 @@ public sealed class AssistantToolbox
                 "describe_table" => await DescribeTableAsync(editor, args, ct).ConfigureAwait(false),
                 "read_editor" => ReadEditor(editor, options.Data),
                 "write_sql" => await WriteSqlAsync(editor, args, options, ct).ConfigureAwait(false),
-                "run_pending" => await RunPendingAsync(editor, options.Data, ct).ConfigureAwait(false),
+                "run_pending" => await RunPendingAsync(editor, (string?)args["sql"], options.Data, ct).ConfigureAwait(false),
                 "sample_values" => await SampleValuesAsync(editor, args, ct).ConfigureAwait(false),
                 "explain_last_run" => await ExplainLastRunAsync(editor, options.Data).ConfigureAwait(false),
                 "read_results" => await ReadResultsAsync(editor, args, ct).ConfigureAwait(false),
@@ -181,7 +181,8 @@ public sealed class AssistantToolbox
         return await RunAsync(result, editor.WindowId, sql!, options.Data, ct).ConfigureAwait(false);
     }
 
-    private async Task<JObject> RunPendingAsync(EditorState editor, AssistantDataLevel level, CancellationToken ct)
+    /// <param name="confirmed">The statement the user confirmed (a card's Run passes its own); null when the model calls after a spoken or typed yes.</param>
+    private async Task<JObject> RunPendingAsync(EditorState editor, string? confirmed, AssistantDataLevel level, CancellationToken ct)
     {
         PendingRun? pending;
         lock (_gate) pending = _pending;
@@ -192,7 +193,7 @@ public sealed class AssistantToolbox
         {
             refusal =
                 _pending is null || pending is null ? "There is nothing to run: no statement waits for confirmation" :
-                !ReferenceEquals(_pending, pending) ? "The statement waiting for confirmation changed meanwhile; ask the user again" :
+                !ReferenceEquals(_pending, pending) || (confirmed is not null && confirmed != pending.Sql) ? "The statement waiting for confirmation changed meanwhile; ask the user again" :
                 pending.Turn == _userTurns ? "The user has given no reply since the run was proposed; ask, and call run_pending only after a yes" :
                 pending.WindowId != editor.WindowId ? "The statement waits in another query window; ask the user to switch back to it" :
                 !holds ? "The statement changed in the editor since it was proposed; write it again with write_sql" :
@@ -213,7 +214,9 @@ public sealed class AssistantToolbox
     private async Task<JObject> RunAsync(JObject result, string windowId, string sql, AssistantDataLevel level, CancellationToken ct)
     {
         lock (_gate) _lastRun = (windowId, sql);
-        var outcome = (await _host.RunAsync(windowId, sql, ct).ConfigureAwait(false))?.ToJson(level);
+        var run = await _host.RunAsync(windowId, sql, ct).ConfigureAwait(false);
+        // The data level may have gone down while it ran: the lower one applies.
+        var outcome = run?.ToJson((AssistantDataLevel)Math.Min((int)level, (int)_options().Data));
         Raise("ran", sql, outcome is null ? "Still running after 60 seconds" : null, windowId, outcome?.DeepClone() as JObject);
         result["run"] = "ran";
         if (outcome is null) result["stillRunning"] = true;
@@ -278,13 +281,21 @@ public sealed class AssistantToolbox
         // R2, widened to always mask the superset: the whole editor text plus the assistant's own last run
         // in this window, which may have left the editor since.
         var scripts = new List<string> { editor.Text };
+        var ownRun = false;
         lock (_gate)
         {
-            if (_lastRun is { } own && own.WindowId == editor.WindowId) scripts.Add(own.Sql);
+            if (_lastRun is { } own && own.WindowId == editor.WindowId)
+            {
+                scripts.Add(own.Sql);
+                ownRun = editor.LastRunByAssistant;
+            }
         }
 
         var catalogs = await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false);
         var classified = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // When the window's last run was not the assistant's own, its statement may be gone from the editor: then any column
+        // named like a classified column in any loaded catalog is masked too.
+        if (!ownRun) classified.UnionWith(catalogs.SelectMany(c => c.Objects).SelectMany(o => o.Columns).Where(c => c.Classification is not null).Select(c => c.Name));
         var unsure = false;
         foreach (var script in scripts)
         {
