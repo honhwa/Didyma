@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace Didyma.Core.Assistant.Gemini;
+
+/// <summary>A Live session's model, system instruction, tool declarations and voice (null or empty: the model's default voice).</summary>
+public sealed record LiveConfig(string Model, string SystemInstruction, JArray Tools, string? Voice);
+
+/// <summary>One turn of context sent before the live conversation starts.</summary>
+/// <param name="Role">"user" or "model".</param>
+/// <param name="Image">Raw image bytes, sent alongside <paramref name="Text"/> as inline data when not null.</param>
+public sealed record ContextTurn(string Role, string Text, byte[]? Image = null, string? ImageMime = null);
+
+/// <summary>Builds and parses BidiGenerateContent WebSocket messages for a Gemini Live session.</summary>
+public static class LiveMessages
+{
+    /// <summary>The setup message that opens the session.</summary>
+    public static string Setup(LiveConfig config, string? resumptionHandle)
+    {
+        var model = config.Model.StartsWith("models/", StringComparison.Ordinal) ? config.Model : "models/" + config.Model;
+        var generationConfig = new JObject { ["responseModalities"] = new JArray("AUDIO") };
+        if (!string.IsNullOrEmpty(config.Voice))
+        {
+            generationConfig["speechConfig"] = new JObject
+            {
+                ["voiceConfig"] = new JObject { ["prebuiltVoiceConfig"] = new JObject { ["voiceName"] = config.Voice } },
+            };
+        }
+
+        var setup = new JObject
+        {
+            ["model"] = model,
+            ["generationConfig"] = generationConfig,
+            ["systemInstruction"] = new JObject { ["parts"] = new JArray(new JObject { ["text"] = config.SystemInstruction }) },
+            ["tools"] = config.Tools,
+            ["realtimeInputConfig"] = new JObject { ["automaticActivityDetection"] = new JObject { ["disabled"] = true } },
+            ["inputAudioTranscription"] = new JObject(),
+            ["outputAudioTranscription"] = new JObject(),
+            ["contextWindowCompression"] = new JObject { ["slidingWindow"] = new JObject() },
+            ["sessionResumption"] = string.IsNullOrEmpty(resumptionHandle) ? new JObject() : new JObject { ["handle"] = resumptionHandle },
+        };
+        return new JObject { ["setup"] = setup }.ToString(Formatting.None);
+    }
+
+    /// <summary>A chunk of 16 kHz mono PCM audio input.</summary>
+    public static string Audio(byte[] pcm16kMono) =>
+        new JObject
+        {
+            ["realtimeInput"] = new JObject
+            {
+                ["audio"] = new JObject { ["data"] = Convert.ToBase64String(pcm16kMono), ["mimeType"] = "audio/pcm;rate=16000" },
+            },
+        }.ToString(Formatting.None);
+
+    /// <summary>Marks the start of the user's speech; automatic activity detection is disabled, so the client must send this itself.</summary>
+    public static string ActivityStart() => new JObject { ["realtimeInput"] = new JObject { ["activityStart"] = new JObject() } }.ToString(Formatting.None);
+
+    /// <summary>Marks the end of the user's speech.</summary>
+    public static string ActivityEnd() => new JObject { ["realtimeInput"] = new JObject { ["activityEnd"] = new JObject() } }.ToString(Formatting.None);
+
+    /// <summary>Text or image turns sent as client content, such as context replayed before the live conversation starts.</summary>
+    public static string Turns(IEnumerable<ContextTurn> turns, bool turnComplete)
+    {
+        var contents = turns.Select(turn =>
+        {
+            var parts = new JArray();
+            if (!string.IsNullOrEmpty(turn.Text)) parts.Add(new JObject { ["text"] = turn.Text });
+            if (turn.Image is not null) parts.Add(new JObject { ["inlineData"] = new JObject { ["mimeType"] = turn.ImageMime, ["data"] = Convert.ToBase64String(turn.Image) } });
+            return new JObject { ["role"] = turn.Role, ["parts"] = parts };
+        });
+
+        return new JObject { ["clientContent"] = new JObject { ["turns"] = new JArray(contents), ["turnComplete"] = turnComplete } }.ToString(Formatting.None);
+    }
+
+    /// <summary>Answers to tool calls the model made.</summary>
+    public static string ToolResponse(IEnumerable<(string Id, string Name, JObject Response)> responses) =>
+        new JObject
+        {
+            ["toolResponse"] = new JObject
+            {
+                ["functionResponses"] = new JArray(responses.Select(r => new JObject { ["id"] = r.Id, ["name"] = r.Name, ["response"] = r.Response })),
+            },
+        }.ToString(Formatting.None);
+
+    /// <summary>
+    /// Parses one server message into the events it carries, in order: SetupComplete, Resumption, GoAway,
+    /// ToolCalls, ToolCallsCancelled, InputText, AudioOut (one per inline-data part), OutputText, Interrupted,
+    /// TurnComplete. Unknown fields are ignored. Malformed JSON or a top-level error becomes a single ServerError.
+    /// </summary>
+    public static IReadOnlyList<LiveEvent> Parse(string json)
+    {
+        JObject message;
+        try
+        {
+            message = JObject.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return new LiveEvent[] { new ServerError("Malformed message from Gemini") };
+        }
+
+        if (message["error"] is JObject error) return new LiveEvent[] { new ServerError((string?)error["message"] ?? "Gemini reported an error") };
+
+        var events = new List<LiveEvent>();
+        if (message["setupComplete"] is not null) events.Add(new SetupComplete());
+
+        if (message["sessionResumptionUpdate"] is JObject resumption)
+        {
+            events.Add(new Resumption((string?)resumption["newHandle"], (bool?)resumption["resumable"] ?? false));
+        }
+
+        if (message["goAway"] is JObject goAway) events.Add(new GoAway(ParseTimeLeft((string?)goAway["timeLeft"])));
+
+        if (message["toolCall"]?["functionCalls"] is JArray functionCalls)
+        {
+            events.Add(new ToolCalls(functionCalls.OfType<JObject>()
+                .Select(c => new ToolCall((string?)c["id"] ?? "", (string?)c["name"] ?? "", c["args"] as JObject ?? new JObject()))
+                .ToList()));
+        }
+
+        if (message["toolCallCancellation"]?["ids"] is JArray ids)
+        {
+            events.Add(new ToolCallsCancelled(ids.Select(i => (string?)i ?? "").ToList()));
+        }
+
+        if (message["serverContent"] is JObject serverContent)
+        {
+            if ((string?)serverContent["inputTranscription"]?["text"] is { } inputText) events.Add(new InputText(inputText));
+
+            if (serverContent["modelTurn"]?["parts"] is JArray parts)
+            {
+                foreach (var data in parts.OfType<JObject>().Select(p => (string?)p["inlineData"]?["data"]).Where(d => d is not null))
+                {
+                    events.Add(new AudioOut(Convert.FromBase64String(data!)));
+                }
+            }
+
+            if ((string?)serverContent["outputTranscription"]?["text"] is { } outputText) events.Add(new OutputText(outputText));
+            if ((bool?)serverContent["interrupted"] == true) events.Add(new Interrupted());
+            if ((bool?)serverContent["turnComplete"] == true) events.Add(new TurnComplete());
+        }
+
+        return events;
+    }
+
+    private static TimeSpan ParseTimeLeft(string? timeLeft)
+    {
+        if (timeLeft is null || !timeLeft.EndsWith("s", StringComparison.Ordinal)) return TimeSpan.Zero;
+        return double.TryParse(timeLeft.Substring(0, timeLeft.Length - 1), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.Zero;
+    }
+}

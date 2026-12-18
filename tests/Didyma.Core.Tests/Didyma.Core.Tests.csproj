@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Update="Insights\Samples\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Assistant\Samples\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />

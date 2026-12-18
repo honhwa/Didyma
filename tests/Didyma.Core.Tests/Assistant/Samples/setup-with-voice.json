@@ -1,0 +1,36 @@
+{
+  "setup": {
+    "model": "models/gemini-3.8-live",
+    "generationConfig": {
+      "responseModalities": ["AUDIO"],
+      "speechConfig": {
+        "voiceConfig": {
+          "prebuiltVoiceConfig": {
+            "voiceName": "Kore"
+          }
+        }
+      }
+    },
+    "systemInstruction": {
+      "parts": [
+        { "text": "You are Didyma, an assistant for SQL Server Management Studio." }
+      ]
+    },
+    "tools": [
+      {
+        "functionDeclarations": [
+          { "name": "find_objects", "description": "Resolve a name to database objects." }
+        ]
+      }
+    ],
+    "realtimeInputConfig": {
+      "automaticActivityDetection": { "disabled": true }
+    },
+    "inputAudioTranscription": {},
+    "outputAudioTranscription": {},
+    "contextWindowCompression": {
+      "slidingWindow": {}
+    },
+    "sessionResumption": {}
+  }
+}
