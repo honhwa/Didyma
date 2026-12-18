@@ -1,0 +1,84 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Didyma.Core.Assistant;
+using Didyma.Core.Catalog;
+using Didyma.Core.Safety;
+
+namespace Didyma.Core.Tests.Assistant;
+
+/// <summary>An SSMS stand-in: one query window on the airline catalogs, recording what the toolbox asks of it.</summary>
+internal sealed class FakeHost : IAssistantHost
+{
+    public static IReadOnlyList<DatabaseCatalog> Catalogs { get; } = new[]
+    {
+        new DatabaseCatalog("AeroOps", new[]
+        {
+            FlightLeg(),
+            new DbObject("crm", "Passenger", ObjectKind.Table, new[]
+            {
+                new ColumnInfo("PassengerId", "INT", false, true, true),
+                new ColumnInfo("FullName", "NVARCHAR(200)", false, false, false, Classification: new Classification("Confidential", "Name", 30)),
+                new ColumnInfo("Email", "NVARCHAR(320)", true, false, false),
+            }),
+            new DbObject("fleet", "Aircraft", ObjectKind.Table, new[]
+            {
+                new ColumnInfo("AircraftId", "INT", false, true, true),
+                new ColumnInfo("Registration", "VARCHAR(10)", false, false, false),
+            }),
+        }, Array.Empty<ForeignKey>()),
+        new DatabaseCatalog("AeroOpsArchive", new[] { FlightLeg() }, Array.Empty<ForeignKey>()),
+    };
+
+    public EditorState? Editor { get; set; } = new("window-1", "localhost", "AeroOps", "", null, null, null, ServerEnvironment.Development);
+
+    public RunOutcome RunResult { get; set; } = new(true, null, null, null, new[] { new ResultShape(2, new[] { "FlightLegId" }) });
+
+    public ResultRows? Results { get; set; }
+
+    public string? Insights { get; set; }
+
+    public List<string> Runs { get; } = new();
+
+    public List<(string Sql, WriteMode Mode)> Writes { get; } = new();
+
+    public List<(string Table, string Column)> Samples { get; } = new();
+
+    public Task<EditorState?> ReadEditorAsync() => Task.FromResult(Editor);
+
+    public Task<bool> WriteSqlAsync(string windowId, string sql, WriteMode mode)
+    {
+        Writes.Add((sql, mode));
+        // Like the editor: the written statement now stands in the window's text.
+        if (Editor is not null) Editor = Editor with { Text = Editor.Text + "\r\n" + sql };
+        return Task.FromResult(true);
+    }
+
+    public Task<RunOutcome?> RunAsync(string windowId, string statement, CancellationToken ct)
+    {
+        Runs.Add(statement);
+        return Task.FromResult<RunOutcome?>(RunResult);
+    }
+
+    public Task<IReadOnlyList<DatabaseCatalog>> CatalogsAsync(string windowId, CancellationToken ct) => Task.FromResult(Catalogs);
+
+    public Task<IReadOnlyList<SampleValue>> SampleValuesAsync(string windowId, string table, string column, CancellationToken ct)
+    {
+        Samples.Add((table, column));
+        return Task.FromResult<IReadOnlyList<SampleValue>>(new[] { new SampleValue("IST", 12), new SampleValue("ESB", 3) });
+    }
+
+    public Task<string?> InsightsSummaryAsync(string windowId) => Task.FromResult(Insights);
+
+    public Task<ResultRows?> ReadResultsAsync(string windowId, int maxRows) => Task.FromResult(Results);
+
+    private static DbObject FlightLeg() => new("ops", "FlightLeg", ObjectKind.Table, new[]
+    {
+        new ColumnInfo("FlightLegId", "INT", false, true, true),
+        new ColumnInfo("Origin", "CHAR(3)", false, false, false),
+        new ColumnInfo("Destination", "CHAR(3)", false, false, false),
+        new ColumnInfo("ScheduledDeparture", "DATETIME2(0)", false, false, false),
+        new ColumnInfo("Status", "VARCHAR(20)", false, false, false),
+    });
+}

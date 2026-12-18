@@ -1,0 +1,356 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Didyma.Core.Catalog;
+using Didyma.Core.Parsing;
+using Didyma.Core.Safety;
+using Newtonsoft.Json.Linq;
+
+namespace Didyma.Core.Assistant;
+
+/// <summary>Something the assistant did in the query window, for the panel to show.</summary>
+/// <param name="Kind">written, ran, pending (waits for the user's confirmation), not-run (data-changing or not connected) or refused (run_pending said no).</param>
+/// <param name="Sql">The statement concerned, if any.</param>
+/// <param name="Text">Why it did not run, or that it is still running; null otherwise.</param>
+public sealed record AssistantAction(string Kind, string? Sql, string? Text);
+
+/// <summary>
+/// The tools the Gemini models call, declared for the current data level and run mode, run against
+/// the query window active when each is called. Didyma, not the model, enforces the data level and
+/// the run confirmation. Safe to call from any thread; <see cref="InvokeAsync"/> never throws.
+/// </summary>
+public sealed class AssistantToolbox
+{
+    private const int MaxEditorText = 20_000, MaxResultRows = 50;
+    private const string NoWindow = "No query window is open", NotConnected = "The query window is not connected", Classified = "(classified)";
+
+    private readonly IAssistantHost _host;
+    private readonly Func<AssistantOptions> _options;
+    private readonly object _gate = new();
+    private int _userTurns;
+    private PendingRun? _pending;
+    private (string WindowId, string Sql)? _lastRun;
+
+    /// <param name="Turn">The user-turn count when it was proposed: it runs only after a later user turn.</param>
+    private sealed record PendingRun(string WindowId, string Sql, int Turn);
+
+    /// <summary>Tools acting through <paramref name="host"/> within <paramref name="options"/>.</summary>
+    /// <param name="options">Read on every call, so a settings change applies to the next tool call.</param>
+    public AssistantToolbox(IAssistantHost host, Func<AssistantOptions> options)
+    {
+        _host = host;
+        _options = options;
+    }
+
+    /// <summary>Raised, on the calling thread, for each write, run, pending run and refusal.</summary>
+    public event Action<AssistantAction>? ActionTaken;
+
+    /// <summary>The Gemini <c>functionDeclarations</c> the current options allow; tools above them are not declared.</summary>
+    public JArray Declarations() => Declarations(_options());
+
+    /// <summary>The user spoke or typed: a pending run proposed before now may run.</summary>
+    public void UserTurn()
+    {
+        lock (_gate) _userTurns++;
+    }
+
+    /// <summary>Runs tool <paramref name="name"/>; failures come back as <c>{"error": "..."}</c>.</summary>
+    public async Task<JObject> InvokeAsync(string name, JObject args, CancellationToken ct)
+    {
+        AssistantOptions? options = null;
+        try
+        {
+            options = _options();
+            if (!Declarations(options).Any(d => (string?)d["name"] == name)) return Error($"There is no tool {name} at this data level and run mode");
+
+            var editor = await _host.ReadEditorAsync().ConfigureAwait(false);
+            if (editor is null) return Error(NoWindow);
+            return name switch
+            {
+                "find_objects" => await FindObjectsAsync(editor, args, ct).ConfigureAwait(false),
+                "describe_table" => await DescribeTableAsync(editor, args, ct).ConfigureAwait(false),
+                "read_editor" => ReadEditor(editor, options.Data),
+                "write_sql" => await WriteSqlAsync(editor, args, options, ct).ConfigureAwait(false),
+                "run_pending" => await RunPendingAsync(editor, options.Data, ct).ConfigureAwait(false),
+                "sample_values" => await SampleValuesAsync(editor, args, ct).ConfigureAwait(false),
+                "explain_last_run" => await ExplainLastRunAsync(editor).ConfigureAwait(false),
+                _ => await ReadResultsAsync(editor, args, ct).ConfigureAwait(false), // read_results, the last declared tool
+            };
+        }
+        catch (Exception ex)
+        {
+            // A host error can quote a data value (a conversion error does): below level 3 mask it as run messages are.
+            return Error(options?.Data == AssistantDataLevel.Results ? ex.Message : RunOutcome.Mask(ex.Message));
+        }
+    }
+
+    private async Task<JObject> FindObjectsAsync(EditorState editor, JObject args, CancellationToken ct)
+    {
+        if (editor.Server is null) return Error(NotConnected);
+        var text = (string?)args["text"];
+        if (string.IsNullOrWhiteSpace(text)) return Error("text is required");
+
+        var catalogs = await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false);
+        return new JObject { ["objects"] = new JArray(SchemaSearch.Find(catalogs, text!, (string?)args["kind"])) };
+    }
+
+    private async Task<JObject> DescribeTableAsync(EditorState editor, JObject args, CancellationToken ct)
+    {
+        if (editor.Server is null) return Error(NotConnected);
+        var name = (string?)args["name"];
+        if (string.IsNullOrWhiteSpace(name)) return Error("name is required");
+
+        foreach (var (catalog, obj) in Resolve(await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false), name!))
+        {
+            return SchemaSearch.Describe(catalog, obj);
+        }
+
+        return Error(NoObject(name!));
+    }
+
+    private static JObject ReadEditor(EditorState editor, AssistantDataLevel level)
+    {
+        var json = new JObject
+        {
+            ["server"] = editor.Server,
+            ["database"] = editor.Database,
+            ["text"] = Cap(editor.Text),
+            ["selection"] = Cap(editor.Selection),
+            ["caretStatement"] = Cap(editor.CaretStatement),
+        };
+        if (new[] { editor.Text, editor.Selection, editor.CaretStatement }.Any(t => t?.Length > MaxEditorText)) json["truncated"] = true;
+        if (editor.LastRun is not null) json["lastRun"] = editor.LastRun.ToJson(level);
+        return json;
+    }
+
+    private async Task<JObject> WriteSqlAsync(EditorState editor, JObject args, AssistantOptions options, CancellationToken ct)
+    {
+        var sql = (string?)args["sql"];
+        if (string.IsNullOrWhiteSpace(sql)) return Error("sql is required");
+        WriteMode? mode = (string?)args["mode"] switch
+        {
+            "insert" => WriteMode.Insert,
+            "replace_statement" => WriteMode.ReplaceStatement,
+            "replace_selection" => WriteMode.ReplaceSelection,
+            _ => null,
+        };
+        if (mode is null) return Error("mode must be insert, replace_statement or replace_selection");
+
+        if (!await _host.WriteSqlAsync(editor.WindowId, sql!, mode.Value).ConfigureAwait(false)) return Error("The SQL could not be written to the query window");
+        Raise("written", sql, null);
+
+        var result = new JObject { ["written"] = true };
+        // Write-only declares no run argument; one sent anyway is ignored.
+        if (options.RunMode == AssistantRunMode.WriteOnly || (bool?)args["run"] != true) return result;
+        if (!ReadOnlySql.IsReadOnly(sql!)) return NotRun(result, sql!, "Not run: changes data");
+        if (editor.Server is null) return NotRun(result, sql!, NotConnected);
+
+        if (options.RunMode == AssistantRunMode.AskEveryTime || editor.Environment == ServerEnvironment.Production)
+        {
+            lock (_gate) _pending = new PendingRun(editor.WindowId, sql!, _userTurns); // replaces any older pending run
+            Raise("pending", sql, null);
+            result["run"] = "confirm";
+            result["ask"] = "Ask the user whether to run it.";
+            return result;
+        }
+
+        return await RunAsync(result, editor.WindowId, sql!, options.Data, ct).ConfigureAwait(false);
+    }
+
+    private async Task<JObject> RunPendingAsync(EditorState editor, AssistantDataLevel level, CancellationToken ct)
+    {
+        PendingRun? pending;
+        string? refusal;
+        lock (_gate)
+        {
+            pending = _pending;
+            refusal =
+                pending is null ? "There is nothing to run: no statement waits for confirmation" :
+                pending.Turn == _userTurns ? "The user has given no reply since the run was proposed; ask, and call run_pending only after a yes" :
+                pending.WindowId != editor.WindowId ? "The statement waits in another query window; ask the user to switch back to it" :
+                !Lines(editor.Text).Contains(Lines(pending.Sql)) ? "The statement changed in the editor since it was proposed; write it again with write_sql" :
+                editor.Server is null ? NotConnected :
+                null;
+            if (refusal is null) _pending = null; // one confirmation, one run
+        }
+
+        if (refusal is not null)
+        {
+            Raise("refused", pending?.Sql, refusal);
+            return Error(refusal);
+        }
+
+        return await RunAsync(new JObject(), editor.WindowId, pending!.Sql, level, ct).ConfigureAwait(false);
+    }
+
+    private async Task<JObject> RunAsync(JObject result, string windowId, string sql, AssistantDataLevel level, CancellationToken ct)
+    {
+        lock (_gate) _lastRun = (windowId, sql);
+        var outcome = await _host.RunAsync(windowId, sql, ct).ConfigureAwait(false);
+        Raise("ran", sql, outcome is null ? "Still running after 60 seconds" : null);
+        result["run"] = "ran";
+        if (outcome is null) result["stillRunning"] = true;
+        else result["outcome"] = outcome.ToJson(level);
+        return result;
+    }
+
+    private JObject NotRun(JObject result, string sql, string reason)
+    {
+        Raise("not-run", sql, reason);
+        result["run"] = "not-run";
+        result["reason"] = reason;
+        return result;
+    }
+
+    private async Task<JObject> SampleValuesAsync(EditorState editor, JObject args, CancellationToken ct)
+    {
+        if (editor.Server is null) return Error(NotConnected);
+        var table = (string?)args["table"];
+        var columnName = ((string?)args["column"])?.Trim().Trim('[', ']');
+        if (string.IsNullOrWhiteSpace(table) || string.IsNullOrEmpty(columnName)) return Error("table and column are required");
+
+        foreach (var (catalog, obj) in Resolve(await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false), table!))
+        {
+            var column = obj.Columns.FirstOrDefault(c => string.Equals(c.Name, columnName, StringComparison.OrdinalIgnoreCase));
+            if (column is null) return Error($"{obj.Schema}.{obj.Name} has no column {columnName}; call describe_table");
+            if (column.Classification is not null) return Error($"{obj.Schema}.{obj.Name}.{column.Name} is classified ({column.Classification.Summary}); its values may not be sampled");
+
+            var values = await _host.SampleValuesAsync(editor.WindowId, SchemaSearch.ThreePartName(catalog, obj), column.Name, ct).ConfigureAwait(false);
+            return new JObject { ["values"] = new JArray(values.Select(v => new JObject { ["value"] = v.Value, ["count"] = v.Count })) };
+        }
+
+        return Error(NoObject(table!));
+    }
+
+    private async Task<JObject> ExplainLastRunAsync(EditorState editor)
+    {
+        var summary = await _host.InsightsSummaryAsync(editor.WindowId).ConfigureAwait(false);
+        return summary is null ? Error("There was no run in this query window to explain") : new JObject { ["summary"] = summary };
+    }
+
+    private async Task<JObject> ReadResultsAsync(EditorState editor, JObject args, CancellationToken ct)
+    {
+        var maxRows = Math.Max(1, Math.Min(MaxResultRows, (int?)args["max_rows"] ?? MaxResultRows));
+        var results = await _host.ReadResultsAsync(editor.WindowId, maxRows).ConfigureAwait(false);
+        if (results is null) return Error("There are no results in this query window");
+
+        // R2, widened to always mask the superset: the whole editor text plus the assistant's own last run
+        // in this window, which may have left the editor since.
+        var tables = StatementTables.Referenced(editor.Text).ToList();
+        lock (_gate)
+        {
+            if (_lastRun is { } own && own.WindowId == editor.WindowId) tables.AddRange(StatementTables.Referenced(own.Sql));
+        }
+
+        var catalogs = await _host.CatalogsAsync(editor.WindowId, ct).ConfigureAwait(false);
+        var classified = new HashSet<string>(
+            tables.SelectMany(t => Resolve(catalogs, t)).SelectMany(found => found.Object.Columns).Where(c => c.Classification is not null).Select(c => c.Name),
+            StringComparer.OrdinalIgnoreCase);
+        var masked = results.Columns.Select(classified.Contains).ToList();
+        return new JObject
+        {
+            ["columns"] = new JArray(results.Columns),
+            // A value without a column name cannot be checked, so it is masked too.
+            ["rows"] = new JArray(results.Rows.Take(maxRows).Select(row => new JArray(row.Select((value, i) => i >= masked.Count || masked[i] ? Classified : value)))),
+        };
+    }
+
+    /// <summary>
+    /// The objects a one-, two- or three-part name (brackets allowed) may stand for: in the named
+    /// database, else in every catalog that has it, the current database first (R1).
+    /// </summary>
+    private static IEnumerable<(DatabaseCatalog Catalog, DbObject Object)> Resolve(IReadOnlyList<DatabaseCatalog> catalogs, string name)
+    {
+        var parts = new List<string> { "" };
+        foreach (var token in SqlTokenizer.Tokenize(name))
+        {
+            if (token.Kind == TokenKind.Dot) parts.Add("");
+            else if (!token.IsTrivia) parts[parts.Count - 1] += token.Name;
+        }
+
+        var objectName = parts[parts.Count - 1];
+        var schema = parts.Count >= 2 && parts[parts.Count - 2].Length > 0 ? parts[parts.Count - 2] : null;
+        var database = parts.Count >= 3 && parts[parts.Count - 3].Length > 0 ? parts[parts.Count - 3] : null;
+        if (objectName.Length == 0) yield break;
+
+        foreach (var catalog in catalogs)
+        {
+            if (database is not null && !string.Equals(catalog.Name, database, StringComparison.OrdinalIgnoreCase)) continue;
+            if (catalog.Find(schema, objectName) is { } obj) yield return (catalog, obj);
+        }
+    }
+
+    private static JArray Declarations(AssistantOptions options)
+    {
+        var canRun = options.RunMode != AssistantRunMode.WriteOnly;
+        var write = new JObject
+        {
+            ["sql"] = Parameter("STRING", "The T-SQL to write."),
+            ["mode"] = Parameter("STRING", "insert: a new statement after the one at the caret; replace_statement: in place of the statement at the caret; replace_selection: in place of the selected text.",
+                "insert", "replace_statement", "replace_selection"),
+        };
+        if (canRun) write["run"] = Parameter("BOOLEAN", "Run it after writing. Only read-only statements run, and the user may have to confirm first.");
+
+        var tools = new JArray
+        {
+            Tool("find_objects", "Call before naming any database, table, view, procedure or function; resolves spoken or typed shorthand, initials and words to up to 10 candidates with three-part names.",
+                new JObject
+                {
+                    ["text"] = Parameter("STRING", "The name as the user said or typed it."),
+                    ["kind"] = Parameter("STRING", "Only objects of this kind.", "database", "table", "view", "synonym", "procedure", "function"),
+                }, "text"),
+            Tool("describe_table", "Call before writing SQL against a table or view: its columns (type, key, description, classification), description and foreign keys.",
+                new JObject { ["name"] = Parameter("STRING", "A one-, two- or three-part name, as find_objects returned it.") }, "name"),
+            Tool("read_editor", "Reads the active query window: server, current database, its text, the selection, the statement at the caret and the last run's outcome. Call when the user refers to the query, the editor or the last run."),
+            Tool("write_sql", "Writes T-SQL into the active query window as one undo step and selects it. Use for every query you write; never put SQL in your answer.", write, "sql", "mode"),
+        };
+        if (canRun) tools.Add(Tool("run_pending", "Runs the statement that waits for confirmation. Call only after the user said yes to running it."));
+        if (options.Data >= AssistantDataLevel.NamesAndChecks)
+        {
+            tools.Add(Tool("sample_values", "Up to 20 distinct values of one column with their counts, from the first 5,000 rows. Call to spell a filter value as the data has it (\"IST\", not \"Istanbul\").",
+                new JObject { ["table"] = Parameter("STRING", "A one-, two- or three-part name."), ["column"] = Parameter("STRING", "The column's name.") }, "table", "column"));
+            tools.Add(Tool("explain_last_run", "The Query Insights summary of the last run in the active query window: time, CPU, reads, top waits and plan findings with fixes. Call when the user asks why a query was slow or what it did."));
+        }
+
+        if (options.Data == AssistantDataLevel.Results)
+        {
+            tools.Add(Tool("read_results", "The first rows of the last run's first result set, classified columns masked. Call when the user asks about the results.",
+                new JObject { ["max_rows"] = Parameter("INTEGER", "How many rows, 1 to 50.") }, "max_rows"));
+        }
+
+        return tools;
+    }
+
+    private static JObject Tool(string name, string description, JObject? properties = null, params string[] required)
+    {
+        var tool = new JObject { ["name"] = name, ["description"] = description };
+        // A tool without arguments omits "parameters", as Gemini's own examples do.
+        if (properties is not null) tool["parameters"] = new JObject { ["type"] = "OBJECT", ["properties"] = properties, ["required"] = new JArray(required) };
+        return tool;
+    }
+
+    private static JObject Parameter(string type, string description, params string[] values)
+    {
+        var parameter = new JObject { ["type"] = type, ["description"] = description };
+        if (values.Length > 0)
+        {
+            parameter["format"] = "enum";
+            parameter["enum"] = new JArray(values);
+        }
+
+        return parameter;
+    }
+
+    private void Raise(string kind, string? sql, string? text) => ActionTaken?.Invoke(new AssistantAction(kind, sql, text));
+
+    private static JObject Error(string message) => new() { ["error"] = message };
+
+    private static string NoObject(string name) => $"No table or view named {name}; call find_objects first";
+
+    private static string? Cap(string? text) => text is null || text.Length <= MaxEditorText ? text : text.Substring(0, MaxEditorText);
+
+    /// <summary>The editor may store a written statement with other line endings; they do not change it.</summary>
+    private static string Lines(string text) => text.Replace("\r\n", "\n");
+}
