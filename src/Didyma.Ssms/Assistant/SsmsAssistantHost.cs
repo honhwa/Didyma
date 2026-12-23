@@ -280,8 +280,11 @@ internal sealed class SsmsAssistantHost : IAssistantHost
             var index = CodeIndexStore.For(snapshot);
             await Task.WhenAny(index.RefreshAsync(null, force: false, ct), Task.Delay(CatalogWait, ct)).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            var found = index.Find(query, ct);
-            return new CodeSearchOutcome(found, index.Databases.Where(d => index.Get(d) is null).ToList());
+            // "Nothing uses it" must not come from a server not looked at yet.
+            if (index.Databases.Count == 0) throw new InvalidOperationException("The server's databases are still being read. Try again in a moment.");
+            var unread = index.Databases.Where(d => index.Get(d) is null).ToList();
+            if (index.Get(ServerIndex.JobsKey) is null || !UserSettings.Current.SqlSearchIncludeJobs) unread.Add("SQL Agent jobs");
+            return new CodeSearchOutcome(index.Find(query, snapshot.Database, ct), unread);
         }
         finally
         {

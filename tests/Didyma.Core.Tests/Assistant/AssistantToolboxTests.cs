@@ -625,10 +625,12 @@ public class AssistantToolboxTests
 
     [Theory]
     [InlineData("SELECT 1 -- Leg of 'Jane Doe'", "SELECT 1 -- Leg of '…'")]
-    [InlineData("SET @x = N'Jane Doe' + Leg", "SET @x = '…' + Leg")]
+    [InlineData("SET @x = N'Jane Doe' + Leg", "SET @x = N'…' + Leg")]
     [InlineData("SET @x = \"Jane Doe\" + Leg", "SET @x = '…' + Leg")]
     [InlineData("SET @x = '\r\nJane Doe Leg' + Leg", "+ Leg")]
     [InlineData("SELECT Leg /* 'Jane\r\nDoe' */", "SELECT Leg /* '…'")]
+    [InlineData("SELECT Leg -- don't show 'Jane Doe'", "SELECT Leg -- don'…'")]
+    [InlineData("/* isn't 'Jane\r\nDoe' Leg */ SELECT Leg", "SELECT Leg")]
     public async Task Search_code_masks_literals_below_the_results_level(string code, string expected)
     {
         var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
@@ -642,6 +644,20 @@ public class AssistantToolboxTests
         (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
         host.Code.Add(Procedure("p", "SET @x = 'Jane Doe' + Leg"));
         Assert.Contains("Jane Doe", (await box.InvokeAsync("search_code", new JObject { ["text"] = "Leg" }, default)).ToString());
+    }
+
+    [Theory]
+    [InlineData(AssistantDataLevel.NamesAndChecks)]
+    [InlineData(AssistantDataLevel.Results)]
+    public async Task Search_code_never_shows_the_text_of_a_job_step(AssistantDataLevel level)
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime, level);
+        host.Code.Add(new CodeObject(-1, "AeroOps", "", "Export", CodeKind.JobStep, "Nightly", "bcp ops.FlightLeg out legs.csv -U loader -P Secret123", default));
+
+        var result = await box.InvokeAsync("search_code", new JObject { ["text"] = "FlightLeg" }, default);
+
+        Assert.Equal("SQL Agent job Nightly, step Export", (string)Assert.Single(result["objects"]!)["name"]!);
+        Assert.DoesNotContain("Secret123", result.ToString());
     }
 
     [Fact]

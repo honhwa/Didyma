@@ -30,7 +30,8 @@ public class ToolStepsTests
         Assert.Equal("Found 2 matches for 'leg'", ToolSteps.Done("find_objects", JObject.Parse("""{"text":"leg"}"""), JObject.Parse("""{"objects":[{},{}]}""")));
         Assert.Equal("Nothing found for 'leg'", ToolSteps.Done("find_objects", JObject.Parse("""{"text":"leg"}"""), JObject.Parse("""{"objects":[]}""")));
         Assert.Equal("Found 'Leg' in the code of 1 object", ToolSteps.Done("search_code", JObject.Parse("""{"text":"Leg"}"""), JObject.Parse("""{"objects":[{}]}""")));
-        Assert.Equal("No code uses 'Leg'", ToolSteps.Done("search_code", JObject.Parse("""{"text":"Leg"}"""), JObject.Parse("""{"objects":[]}""")));
+        Assert.Equal("No code you can read uses 'Leg'", ToolSteps.Done("search_code", JObject.Parse("""{"text":"Leg"}"""), JObject.Parse("""{"objects":[]}""")));
+        Assert.Equal("Not in the code searched so far: 'Leg'", ToolSteps.Done("search_code", JObject.Parse("""{"text":"Leg"}"""), JObject.Parse("""{"objects":[],"notSearched":["Hangar"]}""")));
         Assert.Equal("Failed", ToolSteps.Done("run_pending", new JObject(), JObject.Parse("""{"run":"ran","outcome":{"succeeded":false}}""")));
     }
 

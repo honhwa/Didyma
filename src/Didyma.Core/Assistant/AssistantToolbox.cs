@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Didyma.Core.Catalog;
@@ -173,16 +171,22 @@ public sealed class AssistantToolbox
         var hits = outcome.Found.Hits;
         var result = new JObject
         {
-            ["objects"] = new JArray(hits.Take(MaxCodeHits).Select(hit => new JObject
+            ["objects"] = new JArray(hits.Take(MaxCodeHits).Select(hit =>
             {
-                ["name"] = FullName(hit.Object),
-                ["kind"] = CodeKinds.Label(hit.Object.Kind).ToLowerInvariant(),
-                ["matches"] = hit.HitCount,
-                ["line"] = hit.FirstLine,
-                ["code"] = CodeLine(hit.Object.Definition ?? "", hit.FirstLine, literals: level == AssistantDataLevel.Results),
+                var found = new JObject
+                {
+                    ["name"] = FullName(hit.Object),
+                    ["kind"] = CodeKinds.Label(hit.Object.Kind).ToLowerInvariant(),
+                    ["matches"] = hit.HitCount,
+                    ["line"] = hit.FirstLine,
+                };
+                // A job step may be a command line or a script, with a password no T-SQL rule finds: its text never leaves the computer.
+                if (hit.Object.Kind != CodeKind.JobStep) found["code"] = CodeLine(hit.Object.Definition ?? "", hit.FirstLine, literals: level == AssistantDataLevel.Results);
+                return found;
             })),
         };
         if (hits.Count > MaxCodeHits) result["more"] = hits.Count - MaxCodeHits;
+        if (hits.Count == 0) result["note"] = "Only code this login can read was searched: no databases it cannot open, and nothing encrypted.";
         if (outcome.Unread.Count > 0) result["notSearched"] = new JArray(outcome.Unread);
         return result;
     }
@@ -193,29 +197,11 @@ public sealed class AssistantToolbox
 
     /// <summary>
     /// Line <paramref name="line"/> (from 1) of <paramref name="code"/>, at most 200 characters. Without <paramref name="literals"/>
-    /// its strings, also those in comments, read '…'; the whole code is looked at, since a string can start lines before.
+    /// its strings are hidden; the whole code is looked at, since a string can start lines before.
     /// </summary>
     private static string CodeLine(string code, int line, bool literals)
     {
-        if (!literals)
-        {
-            var masked = new StringBuilder();
-            var at = 0;
-            foreach (var token in SqlTokenizer.Tokenize(code))
-            {
-                var text = code.Substring(token.Start, token.Length);
-                var hidden = token.Kind == TokenKind.String || (token.Kind == TokenKind.QuotedIdentifier && text[0] == '"') ? "'…'" + new string('\n', text.Count(c => c == '\n'))
-                    : token.Kind == TokenKind.Comment ? Regex.Replace(text, "'[^'\n]*'?|\"[^\"\n]*\"?", "'…'")
-                    : null;
-                if (hidden is null) continue;
-                masked.Append(code, at, token.Start - at).Append(hidden);
-                at = token.Start + token.Length;
-            }
-
-            code = masked.Append(code, at, code.Length - at).ToString();
-        }
-
-        var found = code.Split('\n').ElementAtOrDefault(line - 1)?.Trim() ?? "";
+        var found = (literals ? code : CodeMask.Strings(code)).Split('\n').ElementAtOrDefault(line - 1)?.Trim() ?? "";
         return found.Length <= MaxCodeLine ? found : found.Substring(0, MaxCodeLine) + "…";
     }
 
@@ -482,7 +468,7 @@ public sealed class AssistantToolbox
             tools.Add(Tool("sample_values", "Up to 20 distinct values of one column with their counts, from the first 5,000 rows. Call to spell a filter value as the data has it (\"IST\", not \"Istanbul\").",
                 new JObject { ["table"] = Parameter("STRING", "A one-, two- or three-part name."), ["column"] = Parameter("STRING", "The column's name.") }, "table", "column"));
             tools.Add(Tool("search_code", "Where a table, column, procedure or piece of text is used: the views, procedures, functions, triggers, constraints and SQL Agent job steps " +
-                                          "of every database on the server whose code contains it, with the first matching line. Call when the user asks what uses or changes something, or where a rule is written.",
+                                          "of every user database on the server whose code contains it, with the first matching line (never that of a job step). Call when the user asks what uses or changes something, or where a rule is written.",
                 new JObject
                 {
                     ["text"] = Parameter("STRING", "What to look for as the code spells it: a bare name (FlightLeg) without schema or brackets, or a phrase."),
