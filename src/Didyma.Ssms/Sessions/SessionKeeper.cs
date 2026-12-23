@@ -144,8 +144,6 @@ internal static class SessionKeeper
     private static void Reopen(IReadOnlyList<(SessionWindow Window, string? Text)> windows)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        var connections = Connections();
-        var keys = connections.Select(c => (c.ServerName, QueryWindows.Database(c))).ToList();
         var factory = ServiceCache.ScriptFactory;
         var dte = Package.GetGlobalService(typeof(DTE)) as DTE;
         var reopened = 0;
@@ -153,9 +151,13 @@ internal static class SessionKeeper
         {
             try
             {
-                var match = SessionRestore.Match(window, keys);
+                // Looked up for each: a server connected to for one window serves the next ones.
+                var connections = Connections();
+                var match = SessionRestore.Match(window, connections.Select(c => (c.ServerName, QueryWindows.Database(c))).ToList());
                 var info = match < 0 ? null : connections[match].Copy();
                 if (info is not null && window.Database.Length > 0) UIConnectionInfoUtil.SetDatabaseName(info, window.Database);
+                // SSMS asks where to connect without saying for which window.
+                if (info is null && window.Server.Length > 0 && dte is not null) dte.StatusBar.Text = $"{window.Caption} was connected to {window.Server}";
 
                 if (text is null)
                 {
