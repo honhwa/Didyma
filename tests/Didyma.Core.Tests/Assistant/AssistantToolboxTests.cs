@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Didyma.Core.Assistant;
 using Didyma.Core.Safety;
+using Didyma.Core.Search;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
@@ -584,6 +585,79 @@ public class AssistantToolboxTests
     [InlineData("WITH L AS (SELECT FlightLegId FROM ops.FlightLeg) SELECT * FROM L", "ops.FlightLeg|L")]
     public void Statement_tables_are_named_as_written(string sql, string expected) =>
         Assert.Equal(expected, string.Join("|", StatementTables.Referenced(sql)));
+
+    [Theory]
+    [InlineData(AssistantDataLevel.NamesOnly, false)]
+    [InlineData(AssistantDataLevel.NamesAndChecks, true)]
+    [InlineData(AssistantDataLevel.Results, true)]
+    public void Search_code_needs_more_than_the_names_level(AssistantDataLevel level, bool declared) =>
+        Assert.Equal(declared, Names(new AssistantOptions(level, AssistantRunMode.AskEveryTime)).Contains("search_code"));
+
+    [Fact]
+    public async Task Search_code_names_what_uses_a_table_with_the_line()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        host.Code.Add(Procedure("usp_CancelLeg", "CREATE PROCEDURE ops.usp_CancelLeg AS\r\n    UPDATE ops.FlightLeg SET Status = 'Cancelled';"));
+        host.Code.Add(Procedure("usp_CrewForLeg", "CREATE PROCEDURE ops.usp_CrewForLeg AS SELECT * FROM crew.FlightLegCrew;"));
+        host.Unread = new[] { "Hangar" };
+
+        var result = await box.InvokeAsync("search_code", new JObject { ["text"] = "FlightLeg", ["kind"] = "procedure" }, default);
+
+        var hit = Assert.Single(result["objects"]!);
+        Assert.Equal("AeroOps.ops.usp_CancelLeg", (string)hit["name"]!);
+        Assert.Equal("procedure", (string)hit["kind"]!);
+        Assert.Equal(2, (int)hit["line"]!);
+        Assert.Equal("UPDATE ops.FlightLeg SET Status = '…';", (string)hit["code"]!);
+        Assert.Equal("Hangar", (string)result["notSearched"]![0]!);
+        Assert.Equal(new[] { CodeKind.Procedure }, Assert.Single(host.CodeQueries).Kinds);
+    }
+
+    [Fact]
+    public async Task Search_code_finds_part_of_a_word_when_the_word_itself_is_nowhere()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        host.Code.Add(Procedure("usp_CrewForLeg", "CREATE PROCEDURE ops.usp_CrewForLeg AS SELECT * FROM crew.FlightLegCrew;"));
+
+        var result = await box.InvokeAsync("search_code", new JObject { ["text"] = "LegCrew" }, default);
+
+        Assert.Single(result["objects"]!);
+    }
+
+    [Theory]
+    [InlineData("SELECT 1 -- Leg of 'Jane Doe'", "SELECT 1 -- Leg of '…'")]
+    [InlineData("SET @x = N'Jane Doe' + Leg", "SET @x = '…' + Leg")]
+    [InlineData("SET @x = \"Jane Doe\" + Leg", "SET @x = '…' + Leg")]
+    [InlineData("SET @x = '\r\nJane Doe Leg' + Leg", "+ Leg")]
+    [InlineData("SELECT Leg /* 'Jane\r\nDoe' */", "SELECT Leg /* '…'")]
+    public async Task Search_code_masks_literals_below_the_results_level(string code, string expected)
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        host.Code.Add(Procedure("p", code));
+
+        var result = await box.InvokeAsync("search_code", new JObject { ["text"] = "Leg" }, default);
+
+        Assert.Equal(expected, (string)result["objects"]![0]!["code"]!);
+        Assert.DoesNotContain("Jane", result.ToString());
+
+        (box, host) = Toolbox(AssistantRunMode.AskEveryTime, AssistantDataLevel.Results);
+        host.Code.Add(Procedure("p", "SET @x = 'Jane Doe' + Leg"));
+        Assert.Contains("Jane Doe", (await box.InvokeAsync("search_code", new JObject { ["text"] = "Leg" }, default)).ToString());
+    }
+
+    [Fact]
+    public async Task Search_code_shows_twenty_objects_and_says_how_many_more()
+    {
+        var (box, host) = Toolbox(AssistantRunMode.AskEveryTime);
+        for (var i = 0; i < 23; i++) host.Code.Add(Procedure("usp_" + i, "SELECT * FROM ops.FlightLeg WHERE Note = 1" + new string('0', 400)));
+
+        var result = await box.InvokeAsync("search_code", new JObject { ["text"] = "FlightLeg" }, default);
+
+        Assert.Equal(20, result["objects"]!.Count());
+        Assert.Equal(3, (int)result["more"]!);
+        Assert.Equal(201, ((string)result["objects"]![0]!["code"]!).Length);
+    }
+
+    private static CodeObject Procedure(string name, string code) => new(name.GetHashCode(), "AeroOps", "ops", name, CodeKind.Procedure, null, code, default);
 
     private static (AssistantToolbox Box, FakeHost Host) Toolbox(AssistantRunMode runMode, AssistantDataLevel level = AssistantDataLevel.NamesAndChecks)
     {

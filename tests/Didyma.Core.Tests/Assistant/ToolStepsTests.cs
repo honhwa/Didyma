@@ -14,6 +14,7 @@ public class ToolStepsTests
     [InlineData("write_sql", """{"sql":"","mode":"replace_all"}""", "Clearing the query window")]
     [InlineData("run_pending", "{}", "Running…")]
     [InlineData("sample_values", """{"table":"ops.FlightLeg","column":"Origin"}""", "Checking values of Origin")]
+    [InlineData("search_code", """{"text":"FlightLeg"}""", "Searching the code for 'FlightLeg'")]
     [InlineData("explain_last_run", "{}", "Reading the run's cost")]
     [InlineData("read_results", """{"max_rows":5}""", "Reading results")]
     public void Running_names_what_the_tool_does(string name, string args, string expected) =>
@@ -28,6 +29,8 @@ public class ToolStepsTests
         Assert.Equal("Wrote and ran SQL: 37 rows", ToolSteps.Done("write_sql", JObject.Parse("""{"sql":"SELECT 1","mode":"insert","run":true}"""), ran));
         Assert.Equal("Found 2 matches for 'leg'", ToolSteps.Done("find_objects", JObject.Parse("""{"text":"leg"}"""), JObject.Parse("""{"objects":[{},{}]}""")));
         Assert.Equal("Nothing found for 'leg'", ToolSteps.Done("find_objects", JObject.Parse("""{"text":"leg"}"""), JObject.Parse("""{"objects":[]}""")));
+        Assert.Equal("Found 'Leg' in the code of 1 object", ToolSteps.Done("search_code", JObject.Parse("""{"text":"Leg"}"""), JObject.Parse("""{"objects":[{}]}""")));
+        Assert.Equal("No code uses 'Leg'", ToolSteps.Done("search_code", JObject.Parse("""{"text":"Leg"}"""), JObject.Parse("""{"objects":[]}""")));
         Assert.Equal("Failed", ToolSteps.Done("run_pending", new JObject(), JObject.Parse("""{"run":"ran","outcome":{"succeeded":false}}""")));
     }
 

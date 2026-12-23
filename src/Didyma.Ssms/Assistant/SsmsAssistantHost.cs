@@ -14,6 +14,7 @@ using Didyma.Core.Completion;
 using Didyma.Core.Insights;
 using Didyma.Core.Navigation;
 using Didyma.Core.Safety;
+using Didyma.Core.Search;
 using Didyma.Ssms.Catalog;
 using Didyma.Ssms.Editor;
 using Didyma.Ssms.Execution;
@@ -21,6 +22,7 @@ using Didyma.Ssms.Insights;
 using Didyma.Ssms.Options;
 using Didyma.Ssms.Pocket;
 using Didyma.Ssms.ResultsGrid;
+using Didyma.Ssms.Search;
 using Microsoft.Data.SqlClient;
 using Microsoft.SqlServer.Management.UI.VSIntegration;
 using Microsoft.VisualStudio;
@@ -259,6 +261,27 @@ internal sealed class SsmsAssistantHost : IAssistantHost
             }
 
             return values;
+        }
+        finally
+        {
+            await TaskScheduler.Default;
+        }
+    }
+
+    public async Task<CodeSearchOutcome> SearchCodeAsync(string windowId, SearchQuery query, CancellationToken ct)
+    {
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(ct);
+        try
+        {
+            var window = Window(windowId) ?? throw new InvalidOperationException(NoWindow);
+            var snapshot = Snapshot(window) ?? throw new InvalidOperationException(NotConnected);
+            await TaskScheduler.Default;
+
+            var index = CodeIndexStore.For(snapshot);
+            await Task.WhenAny(index.RefreshAsync(null, force: false, ct), Task.Delay(CatalogWait, ct)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            var found = index.Find(query, ct);
+            return new CodeSearchOutcome(found, index.Databases.Where(d => index.Get(d) is null).ToList());
         }
         finally
         {

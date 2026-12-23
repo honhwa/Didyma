@@ -125,6 +125,26 @@ internal sealed class ServerIndex
     public IReadOnlyList<CodeObject> NameOnly(DatabaseCatalog catalog) => _names.GetValue(catalog, c => CodeIndexLoader.NameOnly(c.Name, c));
 
     /// <summary>
+    /// One search over what is in memory now, names from the catalog and code from the index, the connection's own
+    /// database first. Call it off the UI thread.
+    /// </summary>
+    public SearchResult Find(SearchQuery query, CancellationToken ct)
+    {
+        var catalog = CatalogStore.For(_connection);
+        var names = (query.Databases ?? Databases)
+            .OrderBy(d => !string.Equals(d, _connection.Database, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(d => d, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        var loaded = catalog.LoadedDatabases.ToDictionary(d => d.Name, StringComparer.OrdinalIgnoreCase);
+        // Databases picked by name are asked for; all of them come in the background.
+        var catalogs = names.Select(n => query.Databases is not null ? catalog.GetDatabase(n) : loaded.TryGetValue(n, out var c) ? c : null).OfType<DatabaseCatalog>().ToList();
+        // One not read yet still holds its place in the order.
+        var indexes = names.Select(n => Get(n) ?? new CodeIndex(n, Array.Empty<CodeObject>(), default, 0)).ToList();
+        if (query.Databases is null) indexes.Add(new CodeIndex(JobsKey, Jobs, default, 0));
+        return CodeSearch.Find(indexes, catalogs.SelectMany(NameOnly), query, ct);
+    }
+
+    /// <summary>
     /// Refreshes these databases (null: every one in <see cref="Databases"/>, and the job steps with
     /// SqlSearchIncludeJobs on). Unless <paramref name="force"/>, one refreshed in the last 60 s, one
     /// whose last read failed and is not due again yet, and one denied this session are left as they

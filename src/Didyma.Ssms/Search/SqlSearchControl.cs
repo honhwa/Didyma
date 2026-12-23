@@ -491,7 +491,7 @@ internal sealed class SqlSearchControl : UserControl
             try
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Task.Run(() => Find(server, query, searching.Token), searching.Token);
+                var result = await Task.Run(() => server.Index.Find(query, searching.Token), searching.Token);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(searching.Token);
                 Fill(query, result, watch.Elapsed);
             }
@@ -500,23 +500,6 @@ internal sealed class SqlSearchControl : UserControl
                 // Typed on.
             }
         });
-    }
-
-    /// <summary>One search over what is in memory now, the query window's database first.</summary>
-    private static SearchResult Find(SearchServer server, SearchQuery query, CancellationToken ct)
-    {
-        var index = server.Index;
-        var names = (query.Databases ?? index.Databases)
-            .OrderBy(d => !string.Equals(d, server.Connection.Database, StringComparison.OrdinalIgnoreCase))
-            .ThenBy(d => d, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
-        var loaded = server.Catalog.LoadedDatabases.ToDictionary(d => d.Name, StringComparer.OrdinalIgnoreCase);
-        // Databases picked by name are asked for; all of them come in the background.
-        var catalogs = names.Select(n => query.Databases is not null ? server.Catalog.GetDatabase(n) : loaded.TryGetValue(n, out var c) ? c : null).OfType<DatabaseCatalog>().ToList();
-        // One not read yet still holds its place in the order.
-        var indexes = names.Select(n => index.Get(n) ?? new CodeIndex(n, Array.Empty<CodeObject>(), default, 0)).ToList();
-        if (query.Databases is null) indexes.Add(new CodeIndex(ServerIndex.JobsKey, index.Jobs, default, 0));
-        return CodeSearch.Find(indexes, catalogs.SelectMany(index.NameOnly), query, ct);
     }
 
     private void Fill(SearchQuery query, SearchResult result, TimeSpan took)
