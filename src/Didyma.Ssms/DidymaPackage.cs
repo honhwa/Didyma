@@ -20,13 +20,14 @@ namespace Didyma.Ssms;
 [PackageRegistration(UseManagedResourcesOnly = true, AllowsBackgroundLoading = true)]
 [InstalledProductRegistration(PackageIds.DisplayName, PackageIds.Description, BuildInfo.Version)]
 // Increase the version whenever the .vsct changes, or SSMS may keep the cached menus.
-[ProvideMenuResource("Menus.ctmenu", 18)]
+[ProvideMenuResource("Menus.ctmenu", 19)]
 // Lets SSMS find Didyma.Core.dll next to this assembly when MEF loads the completion parts.
 [ProvideBindingPath]
 // Loads in the background at startup so the history records from the first query on.
 [ProvideAutoLoad(UIContextGuids80.NoSolution, PackageAutoLoadFlags.BackgroundLoad)]
 // Opens as a document tab of its own: a grid of runs wants the room.
 [ProvideToolWindow(typeof(QueryHistoryWindow), Style = VsDockStyle.MDI)]
+[ProvideToolWindow(typeof(Search.SqlSearchWindow), Style = VsDockStyle.MDI)]
 [ProvideToolWindow(typeof(Navigation.OutlineWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = "{34E76E81-EE4A-11D0-AE2E-00A0C90FFFC3}")]
 // A tall chat panel right of the query windows, the whole height of the editor area.
 [ProvideToolWindow(typeof(Assistant.AssistantWindow), Style = VsDockStyle.Linked, Orientation = ToolWindowOrientation.Right, Window = Microsoft.VisualStudio.VSConstants.WellKnownWindowReferences.DocumentWell, DockedWidth = 420)]
@@ -40,6 +41,9 @@ public sealed class DidymaPackage : AsyncPackage
     protected override async Task InitializeAsync(CancellationToken cancellationToken, IProgress<ServiceProgressData> progress)
     {
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+
+        // SQL Search indexing that started on connect stops when SSMS closes.
+        DisposalToken.Register(Search.CodeIndexStore.Stop);
 
         Register("results grid", () => ResultsGrid.ResultsGridIntegration.Start(this));
 
@@ -66,6 +70,12 @@ public sealed class DidymaPackage : AsyncPackage
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             if (GetGlobalService(typeof(DTE)) is DTE dte) Sessions.SessionKeeper.Start(dte, JoinableTaskFactory);
+        });
+
+        Register("updates", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Update.Updater.Start(dte, JoinableTaskFactory, DisposalToken);
         });
 
         if (await GetServiceAsync(typeof(IMenuCommandService)) is not OleMenuCommandService commands)
@@ -161,6 +171,14 @@ public sealed class DidymaPackage : AsyncPackage
                 new CommandID(PackageIds.CommandSet, PackageIds.AssistantCommandId)));
             commands.AddCommand(new MenuCommand((_, _) => Assistant.AssistantWindow.Show(this, talk: true),
                 new CommandID(PackageIds.CommandSet, PackageIds.AssistantTalkCommandId)));
+        });
+
+        Register("SQL Search", () =>
+        {
+            commands.AddCommand(new MenuCommand((_, _) => Search.SqlSearchWindow.Show(this, find: false),
+                new CommandID(PackageIds.CommandSet, PackageIds.SqlSearchCommandId)));
+            commands.AddCommand(new MenuCommand((_, _) => Search.SqlSearchWindow.Show(this, find: true),
+                new CommandID(PackageIds.CommandSet, PackageIds.FindInSqlSearchCommandId)));
         });
 
         Register("Didyma toolbar", ShowToolbarOnce);

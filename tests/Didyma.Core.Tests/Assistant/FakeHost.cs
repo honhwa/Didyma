@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Didyma.Core.Assistant;
 using Didyma.Core.Catalog;
 using Didyma.Core.Safety;
+using Didyma.Core.Search;
 
 namespace Didyma.Core.Tests.Assistant;
 
@@ -81,6 +82,19 @@ internal sealed class FakeHost : IAssistantHost
         Samples.Add((table, column));
         if (SampleError is not null) throw SampleError;
         return Task.FromResult(SampleResult);
+    }
+
+    /// <summary>The code SearchCodeAsync searches, really; and the databases it says were not searched.</summary>
+    public List<CodeObject> Code { get; } = new();
+
+    public IReadOnlyList<string> Unread { get; set; } = Array.Empty<string>();
+
+    public List<SearchQuery> CodeQueries { get; } = new();
+
+    public Task<CodeSearchOutcome> SearchCodeAsync(string windowId, SearchQuery query, CancellationToken ct)
+    {
+        CodeQueries.Add(query);
+        return Task.FromResult(new CodeSearchOutcome(CodeSearch.Find(new[] { new CodeIndex("AeroOps", Code, default, 0) }, Array.Empty<CodeObject>(), query, ct), Unread));
     }
 
     public Task<string?> InsightsSummaryAsync(string windowId) => Task.FromResult(Insights);

@@ -67,11 +67,15 @@ public static class AssistantPrompt
         if (options.Data >= AssistantDataLevel.NamesAndChecks)
         {
             yield return "sample_values";
+            yield return "search_code";
             yield return "explain_last_run";
         }
 
         if (options.Data == AssistantDataLevel.Results) yield return "read_results";
     }
+
+    private const string CodeSearch =
+        "To say what uses a table or column, or where a rule is written, call search_code with the real name; name the objects it finds, and never say nothing uses it when it lists databases not searched. ";
 
     private static string DataLevelParagraph(AssistantDataLevel level) => level switch
     {
@@ -82,12 +86,13 @@ public static class AssistantPrompt
             "When a word maps to a column value you are unsure of, ask the user how it is spelled; sample_values is not available at this level.",
 
         AssistantDataLevel.NamesAndChecks =>
-            "At this data level you can see names, up to 20 sampled distinct values for one column at a time, the row count and column names of a run, and Query Insights summaries of the last run. " +
-            "You cannot see the actual rows of a run's results. " +
+            "At this data level you can see names, up to 20 sampled distinct values for one column at a time, the row count and column names of a run, Query Insights summaries of the last run, " +
+            "and the lines of code search_code finds, their string literals masked. " +
+            "You cannot see the actual rows of a run's results. " + CodeSearch +
             "When a word maps to a column value you are unsure of, call sample_values to see how it is spelled; otherwise ask the user.",
 
         _ =>
-            "At this data level you can also see the first rows of results with read_results, columns traced to classified data masked. " +
+            "At this data level you can also see the first rows of results with read_results, columns traced to classified data masked. " + CodeSearch +
             "When a word maps to a column value you are unsure of, call sample_values or read_results; otherwise ask the user.",
     };
 

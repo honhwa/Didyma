@@ -26,12 +26,16 @@ internal static class Strings
     public const string WaitText = "Close every SSMS window and setup continues by itself. Save your open queries first.";
     public const string WorkingInstall = "Installing";
     public const string WorkingUninstall = "Removing";
+    public const string WorkingUpdate = "Updating to {0}";
     public const string StepPackage = "Preparing the package";
     public const string StepRegister = "Registering with SSMS 22";
     public const string StepRemove = "Removing from SSMS 22";
     public const string StepReady = "Finishing touches";
     public const string DoneTitle = "Didyma is ready";
     public const string DoneText = "Open SSMS, type FROM and a space in a query window. Didyma is in the menu; Ctrl+Alt+H opens the history.";
+    public const string UpdatedTitle = "Didyma {0} is installed";
+    public const string UpdatedText = "It is there the next time you open SSMS.";
+    public const string UpdatedRestartText = "SSMS is opening again.";
     public const string RemovedTitle = "Didyma was removed";
     public const string RemovedText = "Your snippets and query history stay in %APPDATA%\\Didyma.";
     public const string Launch = "Launch SSMS 22";

@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Didyma.Core.Catalog;
 using Didyma.Core.Safety;
+using Didyma.Core.Search;
 
 namespace Didyma.Core.Assistant;
 
@@ -41,6 +42,10 @@ public sealed record SampleValue(string? Value, long Count);
 /// <summary>The first rows of a result set, every value as the grid shows it.</summary>
 public sealed record ResultRows(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<string?>> Rows);
 
+/// <summary>What a code search found.</summary>
+/// <param name="Unread">The databases whose code was not searched: not read yet, or not readable for this login.</param>
+public sealed record CodeSearchOutcome(SearchResult Found, IReadOnlyList<string> Unread);
+
 /// <summary>What the assistant's tools need from SSMS: the active query window, its connection and catalogs.</summary>
 public interface IAssistantHost
 {
@@ -66,6 +71,12 @@ public interface IAssistantHost
     /// on a separate connection, READ UNCOMMITTED, 5-second timeout.
     /// </summary>
     Task<IReadOnlyList<SampleValue>> SampleValuesAsync(string windowId, string table, string column, CancellationToken ct);
+
+    /// <summary>
+    /// SQL Search over the code of the window's server, the window's current database first (waiting at most 5 seconds
+    /// for what changed on the server to be read).
+    /// </summary>
+    Task<CodeSearchOutcome> SearchCodeAsync(string windowId, SearchQuery query, CancellationToken ct);
 
     /// <summary>
     /// The Query Insights summary of the window's last run; null when there was none. Its first line, the run's

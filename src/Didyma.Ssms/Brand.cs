@@ -33,7 +33,7 @@ internal static class Brand
     private const string Xmlns = "xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' " +
                                  "xmlns:vs='clr-namespace:Microsoft.VisualStudio.PlatformUI;assembly=Microsoft.VisualStudio.Shell.15.0'";
 
-    private static Style? s_themedScrollBar, s_scrollViewer;
+    private static Style? s_themedScrollBar, s_scrollViewer, s_menu;
 
     /// <summary>
     /// Didyma's look on the root of a window or panel: layout on whole pixels, text in Display mode with ClearType, and
@@ -118,6 +118,56 @@ internal static class Brand
                      ViewportSize='{{TemplateBinding ViewportWidth}}' Value='{{Binding HorizontalOffset, Mode=OneWay, RelativeSource={{RelativeSource TemplatedParent}}}}'
                      Visibility='{{TemplateBinding ComputedHorizontalScrollBarVisibility}}' AutomationProperties.AutomationId='HorizontalScrollBar' />
         </Grid>
+      </ControlTemplate>
+    </Setter.Value>
+  </Setter>
+</Style>");
+
+    /// <summary>A menu, its items and separators in the shell's own menu colours; long ones scroll.</summary>
+    public static Style MenuStyle => s_menu ??= (Style)XamlReader.Parse($@"
+<Style {Xmlns} TargetType='ContextMenu'>
+  <Style.Resources>
+    <Style TargetType='MenuItem'>
+      <Setter Property='Foreground' Value='{{DynamicResource {{x:Static vs:EnvironmentColors.CommandBarTextActiveBrushKey}}}}' />
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='MenuItem'>
+            <Border Name='Row' Background='Transparent' Padding='0,4,14,4'>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width='30' /><ColumnDefinition /><ColumnDefinition Width='Auto' /></Grid.ColumnDefinitions>
+                <Path Name='Tick' Data='M0,4 L3.5,7.5 L10,0.5' Stroke='{{TemplateBinding Foreground}}' StrokeThickness='1.6' HorizontalAlignment='Center' VerticalAlignment='Center' Visibility='Collapsed' />
+                <ContentPresenter Grid.Column='1' ContentSource='Header' RecognizesAccessKey='True' VerticalAlignment='Center' />
+                <TextBlock Grid.Column='2' Text='{{TemplateBinding InputGestureText}}' Margin='28,0,0,0' Opacity='0.7' VerticalAlignment='Center' />
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsChecked' Value='True'><Setter TargetName='Tick' Property='Visibility' Value='Visible' /></Trigger>
+              <Trigger Property='IsHighlighted' Value='True'>
+                <Setter TargetName='Row' Property='Background' Value='{{DynamicResource {{x:Static vs:EnvironmentColors.CommandBarMenuItemMouseOverBrushKey}}}}' />
+                <Setter Property='Foreground' Value='{{DynamicResource {{x:Static vs:EnvironmentColors.CommandBarMenuItemMouseOverTextBrushKey}}}}' />
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.5' /></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key='{{x:Static MenuItem.SeparatorStyleKey}}' TargetType='Separator'>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Separator'><Border Height='1' Margin='30,3,0,3' Background='{{DynamicResource {{x:Static vs:EnvironmentColors.CommandBarMenuSeparatorBrushKey}}}}' /></ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Style.Resources>
+  <Setter Property='FontFamily' Value='Segoe UI' />
+  <Setter Property='Template'>
+    <Setter.Value>
+      <ControlTemplate TargetType='ContextMenu'>
+        <Border Background='{{DynamicResource {{x:Static vs:EnvironmentColors.CommandBarMenuBackgroundGradientBeginBrushKey}}}}'
+                BorderBrush='{{DynamicResource {{x:Static vs:EnvironmentColors.CommandBarMenuBorderBrushKey}}}}' BorderThickness='1' Padding='0,3' RenderOptions.ClearTypeHint='Enabled'>
+          <ScrollViewer VerticalScrollBarVisibility='Auto'><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Cycle' /></ScrollViewer>
+        </Border>
       </ControlTemplate>
     </Setter.Value>
   </Setter>

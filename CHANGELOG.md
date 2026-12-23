@@ -10,6 +10,36 @@ What changed in each release of Didyma. Versions follow [Semantic Versioning](ht
 The version lives in one place, `src/Didyma.Ssms/source.extension.vsixmanifest`; every assembly, the
 VSIX and `Didyma-Setup.exe` take it from there. Each release is a commit tagged `vX.Y.Z`.
 
+## 1.4.0 - 2026-12-23
+
+### Added
+
+- **SQL Search**: *Didyma › SQL Search*, its toolbar button or `Ctrl+Alt+F` finds text in object names,
+  column names and the code of procedures, views, functions, triggers, constraints, computed columns and
+  SQL Agent job steps, across every database on the server, as you type. Plain text, whole words,
+  wildcards or a regular expression; filters for databases, kinds, and names or code.
+- Its preview shows an object's code with line numbers and every match highlighted; `F8` goes to the next
+  match, `Enter` opens the object as `ALTER` at that line, and *Find in SQL Search* in the editor's
+  right-click menu starts from a name in your query.
+- The code is indexed in the background and kept on disk, so a search does not wait for the server;
+  *Settings › SQL Search* has the choices.
+- **Updates from inside SSMS**: Didyma says when there is a new version, downloads it, checks it and
+  installs it, then opens SSMS again or waits until you close it. *Settings › About* has *Check for
+  updates* and lets you choose to be told, to have updates installed whenever you close SSMS, or neither.
+  Older versions cannot do this yet: run `Didyma-Setup.exe` once more to get 1.4.0.
+- The assistant can say which procedures, views and jobs use a table or column, by searching their code.
+
+### Changed
+
+- Updating takes about half the time: the setup program no longer removes the old version first.
+- Menus in Query History follow the SSMS theme.
+
+### Fixed
+
+- *Go to Definition* on an object of another database opens it in a window connected to that database.
+- Restoring query windows asks once for each server instead of once for each window.
+- A failed update leaves the version you had in place.
+
 ## 1.3.0 - 2026-12-18
 
 ### Added

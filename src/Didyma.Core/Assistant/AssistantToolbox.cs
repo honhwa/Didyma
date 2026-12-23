@@ -8,6 +8,7 @@ using Didyma.Core.Completion;
 using Didyma.Core.Navigation;
 using Didyma.Core.Parsing;
 using Didyma.Core.Safety;
+using Didyma.Core.Search;
 using Newtonsoft.Json.Linq;
 
 namespace Didyma.Core.Assistant;
@@ -27,7 +28,7 @@ public sealed record AssistantAction(string Kind, string? Sql, string? Text, str
 /// </summary>
 public sealed class AssistantToolbox
 {
-    private const int MaxEditorText = 20_000, MaxResultRows = 50, MaxSampleValue = 200;
+    private const int MaxEditorText = 20_000, MaxResultRows = 50, MaxSampleValue = 200, MaxCodeHits = 20, MaxCodeLine = 200;
     private const string NoWindow = "No query window is open", NotConnected = "The query window is not connected", Classified = "(classified)";
 
     private readonly IAssistantHost _host;
@@ -107,6 +108,7 @@ public sealed class AssistantToolbox
                 "list_databases" => await ListDatabasesAsync(editor, ct).ConfigureAwait(false),
                 "find_objects" => await FindObjectsAsync(editor, args, ct).ConfigureAwait(false),
                 "describe_table" => await DescribeTableAsync(editor, args, ct).ConfigureAwait(false),
+                "search_code" => await SearchCodeAsync(editor, args, options.Data, ct).ConfigureAwait(false),
                 "read_editor" => ReadEditor(editor, options.Data),
                 "write_sql" => await WriteSqlAsync(editor, args, options, ct).ConfigureAwait(false),
                 "run_pending" => await RunPendingAsync(editor, (string?)args["sql"], options.Data, ct).ConfigureAwait(false),
@@ -152,6 +154,55 @@ public sealed class AssistantToolbox
         }
 
         return Error(NoObject(name!));
+    }
+
+    private async Task<JObject> SearchCodeAsync(EditorState editor, JObject args, AssistantDataLevel level, CancellationToken ct)
+    {
+        if (editor.Server is null) return Error(NotConnected);
+        var text = ((string?)args["text"])?.Trim();
+        if (string.IsNullOrEmpty(text)) return Error("text is required");
+
+        // The name on its own first (Leg is not FlightLeg); only when that is nowhere, as part of other words.
+        var query = new SearchQuery(text!, PatternMode.Plain, WholeWord: true, MatchOn.Code, CodeKinds.Named((string?)args["kind"]), null, 0);
+        var outcome = await _host.SearchCodeAsync(editor.WindowId, query, ct).ConfigureAwait(false);
+        if (outcome.Found.Hits.Count == 0) outcome = await _host.SearchCodeAsync(editor.WindowId, query with { WholeWord = false }, ct).ConfigureAwait(false);
+        if (outcome.Found.Error is { } error) return Error(error);
+
+        var hits = outcome.Found.Hits;
+        var result = new JObject
+        {
+            ["objects"] = new JArray(hits.Take(MaxCodeHits).Select(hit =>
+            {
+                var found = new JObject
+                {
+                    ["name"] = FullName(hit.Object),
+                    ["kind"] = CodeKinds.Label(hit.Object.Kind).ToLowerInvariant(),
+                    ["matches"] = hit.HitCount,
+                    ["line"] = hit.FirstLine,
+                };
+                // A job step may be a command line or a script, with a password no T-SQL rule finds: its text never leaves the computer.
+                if (hit.Object.Kind != CodeKind.JobStep) found["code"] = CodeLine(hit.Object.Definition ?? "", hit.FirstLine, literals: level == AssistantDataLevel.Results);
+                return found;
+            })),
+        };
+        if (hits.Count > MaxCodeHits) result["more"] = hits.Count - MaxCodeHits;
+        if (hits.Count == 0) result["note"] = "Only code this login can read was searched: no databases it cannot open, and nothing encrypted.";
+        if (outcome.Unread.Count > 0) result["notSearched"] = new JArray(outcome.Unread);
+        return result;
+    }
+
+    private static string FullName(CodeObject o) => o.Kind == CodeKind.JobStep
+        ? $"SQL Agent job {o.Parent}, step {o.Name}"
+        : string.Join(".", new[] { o.Database, o.Schema, o.Name }.Where(p => p.Length > 0).Select(SqlIdentifier.Quote));
+
+    /// <summary>
+    /// Line <paramref name="line"/> (from 1) of <paramref name="code"/>, at most 200 characters. Without <paramref name="literals"/>
+    /// its strings are hidden; the whole code is looked at, since a string can start lines before.
+    /// </summary>
+    private static string CodeLine(string code, int line, bool literals)
+    {
+        var found = (literals ? code : CodeMask.Strings(code)).Split('\n').ElementAtOrDefault(line - 1)?.Trim() ?? "";
+        return found.Length <= MaxCodeLine ? found : found.Substring(0, MaxCodeLine) + "…";
     }
 
     private static JObject ReadEditor(EditorState editor, AssistantDataLevel level)
@@ -416,6 +467,13 @@ public sealed class AssistantToolbox
         {
             tools.Add(Tool("sample_values", "Up to 20 distinct values of one column with their counts, from the first 5,000 rows. Call to spell a filter value as the data has it (\"IST\", not \"Istanbul\").",
                 new JObject { ["table"] = Parameter("STRING", "A one-, two- or three-part name."), ["column"] = Parameter("STRING", "The column's name.") }, "table", "column"));
+            tools.Add(Tool("search_code", "Where a table, column, procedure or piece of text is used: the views, procedures, functions, triggers, constraints and SQL Agent job steps " +
+                                          "of every user database on the server whose code contains it, with the first matching line (never that of a job step). Call when the user asks what uses or changes something, or where a rule is written.",
+                new JObject
+                {
+                    ["text"] = Parameter("STRING", "What to look for as the code spells it: a bare name (FlightLeg) without schema or brackets, or a phrase."),
+                    ["kind"] = Parameter("STRING", "Only code of this kind.", "view", "procedure", "function", "trigger", "constraint", "job"),
+                }, "text"));
             tools.Add(Tool("explain_last_run", "The Query Insights summary of the last run in the active query window: time, CPU, reads, top waits and plan findings with fixes. Call when the user asks why a query was slow or what it did."));
         }
 

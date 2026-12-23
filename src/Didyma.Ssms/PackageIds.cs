@@ -31,6 +31,9 @@ internal static class PackageIds
     /// <summary>Didyma > Assistant, and Talk to Assistant (Ctrl+Alt+Space).</summary>
     public const int AssistantCommandId = 0x010D;
     public const int AssistantTalkCommandId = 0x010E;
+    /// <summary>Didyma > SQL Search (Ctrl+Alt+F), and Find in SQL Search on the query editor's right-click menu.</summary>
+    public const int SqlSearchCommandId = 0x010F;
+    public const int FindInSqlSearchCommandId = 0x0110;
 
     /// <summary>Results grid right-click > Didyma > Copy as.</summary>
     public const int CopyAsCsvCommandId = 0x0200;

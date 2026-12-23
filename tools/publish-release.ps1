@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
     Builds the version in the manifest and publishes it as a GitHub release with Didyma-Setup.exe,
-    Didyma.vsix and that version's CHANGELOG.md section as the release notes.
+    Didyma.vsix, update.json and that version's CHANGELOG.md section as the release notes. Installed
+    copies of Didyma read update.json from the latest release and update themselves with that setup.
 .DESCRIPTION
     Run it on the tagged commit, after pushing the tag (vX.Y.Z). The GitHub token comes from Git
     Credential Manager, the repository from the origin remote. Running it again for the same version
@@ -45,17 +46,12 @@ $headers = @{
 }
 $api = "https://api.github.com/repos/$repo"
 
-$release = $null
-try
-{
-    $release = Invoke-RestMethod "$api/releases/tags/$tag" -Headers $headers
-}
-catch
-{
-    if ([int]$_.Exception.Response.StatusCode -ne 404) { throw }
-}
+# From the list rather than by tag: a draft left by a failed run has no tag address.
+$release = (Invoke-RestMethod "$api/releases?per_page=30" -Headers $headers) | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1
 
-$body = [Text.Encoding]::UTF8.GetBytes((@{ tag_name = $tag; name = "Didyma $version"; body = $notes } | ConvertTo-Json))
+# A new release stays a draft until its files are there: published, it is the version every Didyma updates to.
+$draft = -not $release -or $release.draft
+$body = [Text.Encoding]::UTF8.GetBytes((@{ tag_name = $tag; name = "Didyma $version"; body = $notes; draft = $draft } | ConvertTo-Json))
 $release = if ($release)
 {
     Invoke-RestMethod "$api/releases/$($release.id)" -Method Patch -Headers $headers -Body $body -ContentType 'application/json; charset=utf-8'
@@ -65,18 +61,36 @@ else
     Invoke-RestMethod "$api/releases" -Method Post -Headers $headers -Body $body -ContentType 'application/json; charset=utf-8'
 }
 
-$files = [ordered]@{
-    'Didyma-Setup.exe' = Join-Path $root 'src\Didyma.Installer\bin\Release\net48\Didyma-Setup.exe'
-    'Didyma.vsix'      = Join-Path $root 'src\Didyma.Ssms\bin\Release\net48\Didyma.Ssms.vsix'
-}
-foreach ($name in $files.Keys)
+$setup = Join-Path $root 'src\Didyma.Installer\bin\Release\net48\Didyma-Setup.exe'
+$update = Join-Path (Split-Path $setup) 'update.json'
+$facts = [ordered]@{ version = $version; size = (Get-Item $setup).Length; sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLowerInvariant() }
+[IO.File]::WriteAllText($update, ($facts | ConvertTo-Json))
+
+function Remove-Asset([string]$name)
 {
     foreach ($old in @($release.assets | Where-Object { $_.name -eq $name }))
     {
         Invoke-RestMethod "$api/releases/assets/$($old.id)" -Method Delete -Headers $headers | Out-Null
     }
+}
+
+# update.json goes first and comes back last, so it never describes a setup program that is not there; the others are missing only while their successor uploads.
+Remove-Asset 'update.json'
+$files = [ordered]@{
+    'Didyma-Setup.exe' = $setup
+    'Didyma.vsix'      = Join-Path $root 'src\Didyma.Ssms\bin\Release\net48\Didyma.Ssms.vsix'
+    'update.json'      = $update
+}
+foreach ($name in $files.Keys)
+{
+    if ($name -ne 'update.json') { Remove-Asset $name }
     $upload = "https://uploads.github.com/repos/$repo/releases/$($release.id)/assets?name=$name"
     Invoke-RestMethod $upload -Method Post -Headers $headers -InFile $files[$name] -ContentType 'application/octet-stream' | Out-Null
+}
+
+if ($draft)
+{
+    $release = Invoke-RestMethod "$api/releases/$($release.id)" -Method Patch -Headers $headers -Body '{"draft":false,"make_latest":"true"}' -ContentType 'application/json'
 }
 
 Write-Host "Published $($release.html_url)"

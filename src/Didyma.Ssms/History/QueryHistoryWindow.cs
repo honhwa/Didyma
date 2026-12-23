@@ -268,49 +268,35 @@ internal sealed class QueryHistoryControl : UserControl
     {
         var bar = new DockPanel { Margin = new Thickness(6, 5, 6, 5), LastChildFill = false };
 
-        // Search, with its placeholder and a clear cross inside the box.
-        var placeholder = new TextBlock { Text = "Search", Opacity = 0.55, Margin = new Thickness(7, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        var clear = new Button { Content = "\u2715", Width = 20, Padding = new Thickness(0), BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent, HorizontalAlignment = HorizontalAlignment.Right, Cursor = Cursors.Hand, ToolTip = "Clear the search" };
-        clear.SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
-        clear.Click += (_, _) => _search.Text = "";
-        _search.TextChanged += (_, _) => placeholder.Visibility = _search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        _search.SetResourceReference(BackgroundProperty, EnvironmentColors.ComboBoxBackgroundBrushKey);
-        _search.SetResourceReference(ForegroundProperty, EnvironmentColors.ComboBoxTextBrushKey);
-        _search.SetResourceReference(BorderBrushProperty, EnvironmentColors.ComboBoxBorderBrushKey);
-        _search.SetResourceReference(TextBoxBase.CaretBrushProperty, EnvironmentColors.ComboBoxTextBrushKey);
-
-        var searchBox = new Grid();
-        searchBox.Children.Add(_search);
-        searchBox.Children.Add(placeholder);
-        searchBox.Children.Add(clear);
+        var searchBox = WindowParts.SearchBox(_search, "Search");
         DockPanel.SetDock(searchBox, Dock.Left);
         bar.Children.Add(searchBox);
 
-        var period = ToolButton(KnownMonikers.Calendar, _periodText, "Show the runs of this period");
+        var period = WindowParts.ToolButton(KnownMonikers.Calendar, _periodText, "Show the runs of this period");
         period.Margin = new Thickness(14, 0, 0, 0);
         period.Click += (_, _) => ShowPeriods(period);
         DockPanel.SetDock(period, Dock.Left);
         bar.Children.Add(period);
 
-        var group = ToolButton(KnownMonikers.GroupBy, _groupText, "Group the runs by a column");
+        var group = WindowParts.ToolButton(KnownMonikers.GroupBy, _groupText, "Group the runs by a column");
         group.Margin = new Thickness(10, 0, 0, 0);
         group.Click += (_, _) => ShowGroups(group);
         DockPanel.SetDock(group, Dock.Left);
         bar.Children.Add(group);
 
-        var export = ToolButton(KnownMonikers.ExportData, new TextBlock { Text = "Export to CSV...", VerticalAlignment = VerticalAlignment.Center }, "Save the runs shown as a CSV file");
+        var export = WindowParts.ToolButton(KnownMonikers.ExportData, new TextBlock { Text = "Export to CSV...", VerticalAlignment = VerticalAlignment.Center }, "Save the runs shown as a CSV file");
         export.Margin = new Thickness(10, 0, 0, 0);
         export.Click += (_, _) => ExportCsv();
         DockPanel.SetDock(export, Dock.Left);
         bar.Children.Add(export);
 
-        var clearAll = ToolButton(KnownMonikers.ClearWindowContent, new TextBlock { Text = "Clear", VerticalAlignment = VerticalAlignment.Center }, "Delete the whole query history");
+        var clearAll = WindowParts.ToolButton(KnownMonikers.ClearWindowContent, new TextBlock { Text = "Clear", VerticalAlignment = VerticalAlignment.Center }, "Delete the whole query history");
         clearAll.Margin = new Thickness(10, 0, 0, 0);
         clearAll.Click += (_, _) => ClearAll();
         DockPanel.SetDock(clearAll, Dock.Left);
         bar.Children.Add(clearAll);
 
-        var more = ToolButton(KnownMonikers.Ellipsis, null, "More");
+        var more = WindowParts.ToolButton(KnownMonikers.Ellipsis, null, "More");
         more.Click += (_, _) =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
@@ -328,19 +314,9 @@ internal sealed class QueryHistoryControl : UserControl
         return bar;
     }
 
-    private static Button ToolButton(ImageMoniker icon, TextBlock? text, string tip)
-    {
-        var content = new StackPanel { Orientation = Orientation.Horizontal };
-        content.Children.Add(new CrispImage { Moniker = icon, Width = 16, Height = 16, Margin = new Thickness(0, 0, text is null ? 0 : 5, 0) });
-        if (text is not null) content.Children.Add(text);
-        var button = new Button { Content = content, Padding = new Thickness(5, 2, 5, 2), BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = tip };
-        button.SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
-        return button;
-    }
-
     private void ShowPeriods(FrameworkElement anchor)
     {
-        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        var menu = WindowParts.Menu(anchor);
         for (var i = 0; i < Periods.Length; i++)
         {
             var index = i;
@@ -358,7 +334,7 @@ internal sealed class QueryHistoryControl : UserControl
 
     private void ShowGroups(FrameworkElement anchor)
     {
-        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        var menu = WindowParts.Menu(anchor);
         for (var i = 0; i < Groups.Length; i++)
         {
             var index = i;
@@ -406,18 +382,8 @@ internal sealed class QueryHistoryControl : UserControl
 
     private void BuildGrid()
     {
-        _grid.AutoGenerateColumns = false;
-        _grid.IsReadOnly = true;
+        WindowParts.Style(_grid);
         _grid.SelectionMode = DataGridSelectionMode.Single;
-        _grid.SelectionUnit = DataGridSelectionUnit.FullRow;
-        _grid.HeadersVisibility = DataGridHeadersVisibility.Column;
-        _grid.GridLinesVisibility = DataGridGridLinesVisibility.None;
-        _grid.RowHeight = 22;
-        _grid.CanUserResizeRows = false;
-        _grid.BorderThickness = new Thickness(0, 1, 0, 1);
-        _grid.EnableRowVirtualization = true;
-        _grid.EnableColumnVirtualization = true;
-        VirtualizingPanel.SetVirtualizationMode(_grid, VirtualizationMode.Recycling);
         VirtualizingPanel.SetIsVirtualizingWhenGrouping(_grid, true);
         _grid.GroupStyle.Add((GroupStyle)System.Windows.Markup.XamlReader.Parse(GroupXaml));
         // Folding a group is remembered by its name, so it stays folded when the grid is refilled.
@@ -441,52 +407,26 @@ internal sealed class QueryHistoryControl : UserControl
             e.Column.SortDirection = direction;
             Arrange(view);
         };
-        _grid.SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
-        _grid.SetResourceReference(DataGrid.RowBackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
-        _grid.SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
-        _grid.SetResourceReference(BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
-
-        // Theme colours for the headers, the selected row and the cells, which the stock DataGrid draws in light colours.
-        var header = new Style(typeof(DataGridColumnHeader));
-        header.Setters.Add(new Setter(BackgroundProperty, new DynamicResourceExtension(HeaderColors.DefaultBrushKey)));
-        header.Setters.Add(new Setter(ForegroundProperty, new DynamicResourceExtension(HeaderColors.DefaultTextBrushKey)));
-        header.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension(HeaderColors.SeparatorLineBrushKey)));
-        header.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
-        header.Setters.Add(new Setter(PaddingProperty, new Thickness(5, 3, 5, 3)));
-        header.Setters.Add(new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
-        _grid.ColumnHeaderStyle = header;
-
-        var cell = new Style(typeof(DataGridCell));
-        cell.Setters.Add(new Setter(BorderThicknessProperty, new Thickness(0)));
-        cell.Setters.Add(new Setter(PaddingProperty, new Thickness(4, 0, 4, 0)));
-        cell.Setters.Add(new Setter(FocusVisualStyleProperty, null));
-        var selected = new Trigger { Property = DataGridCell.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(BackgroundProperty, new DynamicResourceExtension(TreeViewColors.SelectedItemActiveBrushKey)));
-        selected.Setters.Add(new Setter(ForegroundProperty, new DynamicResourceExtension(TreeViewColors.SelectedItemActiveTextBrushKey)));
-        selected.Setters.Add(new Setter(BorderBrushProperty, new DynamicResourceExtension(TreeViewColors.SelectedItemActiveBrushKey)));
-        cell.Triggers.Add(selected);
-        _grid.CellStyle = cell;
-
         var status = new FrameworkElementFactory(typeof(CrispImage));
         status.SetValue(WidthProperty, 16.0);
         status.SetValue(HeightProperty, 16.0);
         status.SetBinding(CrispImage.MonikerProperty, new Binding(nameof(HistoryRow.Status)));
         status.SetBinding(ToolTipProperty, new Binding(nameof(HistoryRow.StatusText)));
         _grid.Columns.Add(new DataGridTemplateColumn { Header = FilterHeader("", nameof(HistoryRow.StatusText)), Width = 40, CanUserSort = true, SortMemberPath = "Entry.Status", CellTemplate = new DataTemplate { VisualTree = status } });
-        _grid.Columns.Add(Text("Query Text", nameof(HistoryRow.QueryText), new DataGridLength(4, DataGridLengthUnitType.Star), 200));
-        _grid.Columns.Add(Text("Size (Bytes)", nameof(HistoryRow.Size), new DataGridLength(90), 60, alignRight: true));
-        var executed = Text("Executed On", nameof(HistoryRow.ExecutedOn), new DataGridLength(140), 100);
+        _grid.Columns.Add(WindowParts.TextColumn("Query Text", nameof(HistoryRow.QueryText), new DataGridLength(4, DataGridLengthUnitType.Star), 200));
+        _grid.Columns.Add(WindowParts.TextColumn("Size (Bytes)", nameof(HistoryRow.Size), new DataGridLength(90), 60, alignRight: true));
+        var executed = WindowParts.TextColumn("Executed On", nameof(HistoryRow.ExecutedOn), new DataGridLength(140), 100);
         ((Binding)executed.Binding).StringFormat = "G";
         ((Binding)executed.Binding).ConverterCulture = CultureInfo.CurrentCulture;
         executed.SortDirection = ListSortDirection.Descending;
         _grid.Columns.Add(executed);
-        var duration = Text("Duration", nameof(HistoryRow.Duration), new DataGridLength(95), 70);
+        var duration = WindowParts.TextColumn("Duration", nameof(HistoryRow.Duration), new DataGridLength(95), 70);
         duration.SortMemberPath = nameof(HistoryRow.DurationMs);
         _grid.Columns.Add(duration);
         // Query Insights' measures; a run far above the earlier runs of the same query is bold, with why in its tooltip.
         foreach (var (title, text, sort) in new[] { ("CPU (ms)", nameof(HistoryRow.Cpu), nameof(HistoryRow.CpuMs)), ("Reads", nameof(HistoryRow.Reads), nameof(HistoryRow.LogicalReads)) })
         {
-            var cost = Text(title, text, new DataGridLength(85), 60, alignRight: true);
+            var cost = WindowParts.TextColumn(title, text, new DataGridLength(85), 60, alignRight: true);
             cost.SortMemberPath = sort;
             var outlier = new DataTrigger { Binding = new Binding(nameof(HistoryRow.IsOutlier)), Value = true };
             outlier.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.Bold));
@@ -496,7 +436,7 @@ internal sealed class QueryHistoryControl : UserControl
         }
         foreach (var name in new[] { nameof(HistoryRow.Source), nameof(HistoryRow.Server), nameof(HistoryRow.User), nameof(HistoryRow.Database) })
         {
-            var column = Text(name, name, new DataGridLength(1, DataGridLengthUnitType.Star), 80);
+            var column = WindowParts.TextColumn(name, name, new DataGridLength(1, DataGridLengthUnitType.Star), 80);
             column.Header = FilterHeader(name, name);
             _grid.Columns.Add(column);
         }
@@ -527,21 +467,6 @@ internal sealed class QueryHistoryControl : UserControl
             _grid.ContextMenu = RowMenu();
         };
         _grid.ContextMenu = RowMenu();
-    }
-
-    private static DataGridTextColumn Text(string header, string path, DataGridLength width, double minWidth, bool alignRight = false)
-    {
-        var column = new DataGridTextColumn { Header = header, Binding = new Binding(path), Width = width, MinWidth = minWidth };
-        var style = new Style(typeof(TextBlock));
-        style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
-        style.Setters.Add(new Setter(VerticalAlignmentProperty, VerticalAlignment.Center));
-        if (alignRight)
-        {
-            style.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Right));
-            style.Setters.Add(new Setter(MarginProperty, new Thickness(0, 0, 10, 0)));
-        }
-        column.ElementStyle = style;
-        return column;
     }
 
     /// <summary>A column title with a funnel that lists the column's values to tick, as a spreadsheet filter does.</summary>
@@ -583,7 +508,7 @@ internal sealed class QueryHistoryControl : UserControl
         ThreadHelper.ThrowIfNotOnUIThread();
         var value = ValueOf(property);
         _filters.TryGetValue(property, out var ticked);
-        var menu = new ContextMenu { PlacementTarget = anchor, Placement = PlacementMode.Bottom };
+        var menu = WindowParts.Menu(anchor);
         var all = new MenuItem { Header = new TextBlock { Text = "(Select All)" }, IsCheckable = true, StaysOpenOnClick = true };
         var items = _rows.GroupBy(value).OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
             .Select(g => new MenuItem
@@ -636,7 +561,7 @@ internal sealed class QueryHistoryControl : UserControl
     private ContextMenu RowMenu()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        var menu = new ContextMenu();
+        var menu = WindowParts.Menu();
         void Add(string text, Action action, bool needsRow = true)
         {
             var item = new MenuItem { Header = text, IsEnabled = !needsRow || Selected is not null };

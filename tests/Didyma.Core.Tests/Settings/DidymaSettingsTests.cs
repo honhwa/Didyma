@@ -69,4 +69,21 @@ public class DidymaSettingsTests
         Assert.Equal(30, new DidymaSettings().AutosaveSeconds);
         Assert.Equal(5, DidymaSettings.Parse("AutosaveSeconds=1").AutosaveSeconds);
     }
+
+    [Fact]
+    public void Sql_search_indexes_on_connect_with_jobs_and_keeps_50_to_100000_results_per_database()
+    {
+        var settings = new DidymaSettings();
+        Assert.True(settings.SqlSearchIndexOnConnect);
+        Assert.True(settings.SqlSearchIncludeJobs);
+        Assert.Equal(500, settings.SqlSearchPerDatabaseLimit);
+
+        var back = DidymaSettings.Parse(new DidymaSettings { SqlSearchIndexOnConnect = false, SqlSearchIncludeJobs = false, SqlSearchPerDatabaseLimit = 2000 }.ToText());
+        Assert.False(back.SqlSearchIndexOnConnect);
+        Assert.False(back.SqlSearchIncludeJobs);
+        Assert.Equal(2000, back.SqlSearchPerDatabaseLimit);
+
+        Assert.Equal(50, DidymaSettings.Parse("SqlSearchPerDatabaseLimit=1").SqlSearchPerDatabaseLimit);
+        Assert.Equal(100000, DidymaSettings.Parse("SqlSearchPerDatabaseLimit=5000000").SqlSearchPerDatabaseLimit);
+    }
 }

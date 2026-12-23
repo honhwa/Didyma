@@ -15,6 +15,7 @@ using System.Windows.Shell;
 using Didyma.Core.Assistant.Gemini;
 using Didyma.Core.Settings;
 using Didyma.Ssms.Assistant;
+using Didyma.Ssms.Update;
 using Microsoft.VisualStudio.Shell;
 
 namespace Didyma.Ssms.Options;
@@ -182,7 +183,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
             _nav.Children.Add(NavItem(SettingsCatalog.Sections[i].Title, SettingsCatalog.Sections[i].Icon, () => ShowSection(index)));
         }
 
-        _nav.Children.Add(NavItem("About", "M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M8 7.3v3.7 M8 5v.4", () => ShowSection(SettingsCatalog.Sections.Count)));
+        _nav.Children.Add(NavItem(SettingsCatalog.About.Title, SettingsCatalog.About.Icon, () => ShowSection(SettingsCatalog.Sections.Count)));
         // Scrolls rather than cutting off the last sections when the window is shorter than MinFitHeight (a small screen).
         panel.Children.Add(new ScrollViewer { Content = _nav, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false });
         return panel;
@@ -273,19 +274,14 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         for (var i = 0; i < _nav.Children.Count; i++) ((NavButton)_nav.Children[i]).Selected = i == index;
         _rows.Children.Clear();
         _shown.Clear();
-        if (index >= SettingsCatalog.Sections.Count)
-        {
-            _title.Text = "About";
-            _summary.Text = "Didyma is open source under the MIT license.";
-            _rows.Children.Add(About());
-            return;
-        }
-
-        var section = SettingsCatalog.Sections[index];
+        var about = index >= SettingsCatalog.Sections.Count;
+        var section = about ? SettingsCatalog.About : SettingsCatalog.Sections[index];
         if (section.Title == "Assistant") EnsureModelsLoaded();
         _title.Text = section.Title;
         _summary.Text = section.Summary;
+        if (about) _rows.Children.Add(UpdatePanel());
         foreach (var item in section.Items) AddRow(item, null);
+        if (about) _rows.Children.Add(About());
         Refresh();
     }
 
@@ -303,7 +299,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         _rows.Children.Clear();
         _shown.Clear();
         _title.Text = "Search";
-        var matches = SettingsCatalog.Sections
+        var matches = SettingsCatalog.Sections.Append(SettingsCatalog.About)
             .SelectMany(s => s.Items.Select(i => (Section: s, Item: i)))
             .Where(x => Contains(x.Item.Label, text) || Contains(x.Item.Note, text) || Contains(x.Section.Title, text))
             .ToList();
@@ -581,7 +577,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
                 var error = "";
                 try
                 {
-                    models = await GeminiModels.ListAsync(GeminiHttp.Client, key, CancellationToken.None);
+                    models = await GeminiModels.ListAsync(Web.Client, key, CancellationToken.None);
                 }
                 catch (Exception ex)
                 {
@@ -775,7 +771,7 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         {
             try
             {
-                s_models = await GeminiModels.ListAsync(GeminiHttp.Client, key, CancellationToken.None);
+                s_models = await GeminiModels.ListAsync(Web.Client, key, CancellationToken.None);
             }
             catch (GeminiException ex)
             {
@@ -821,11 +817,59 @@ internal sealed class SettingsWindow : Microsoft.VisualStudio.PlatformUI.DialogW
         }
     }
 
+    /// <summary>This version, whether there is a newer one, and a button for what comes next: look, download, restart.</summary>
+    private UIElement UpdatePanel()
+    {
+        var text = Paragraph("");
+        text.Foreground = Brush(Ink);
+        Button button = null!;
+        void Paint()
+        {
+            var newer = Updater.Newer?.Version;
+            text.Text = $"Didyma {BuildInfo.Version}. " +
+                (newer is null ? Updater.Checked ? "This is the newest version." : "" :
+                Updater.Ready ? $"Version {newer} is downloaded and installs when you close SSMS." : $"Version {newer} is available.");
+            button.Content = newer is null ? "Check for updates" : Updater.Ready ? "Restart SSMS now" : $"Update to {newer}";
+        }
+
+        button = ActionButton("", () => _ = ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+        {
+            if (Updater.Ready)
+            {
+                Close();
+                Updater.Restart();
+                return;
+            }
+
+            button.IsEnabled = false;
+            text.Text = Updater.Newer is null ? "Looking for a newer version…" : "Downloading…";
+            try
+            {
+                if (Updater.Newer is null) await Updater.CheckAsync();
+                else await Updater.DownloadAsync(asked: true);
+                Paint();
+            }
+            catch (Exception ex)
+            {
+                Log.Error("The update failed.", ex);
+                text.Text = "That did not work: " + ex.Message;
+            }
+
+            button.IsEnabled = true;
+        }));
+        button.HorizontalAlignment = HorizontalAlignment.Left;
+        Paint();
+        var panel = new StackPanel { Margin = new Thickness(0, 4, 0, 8) };
+        panel.Children.Add(text);
+        panel.Children.Add(button);
+        return panel;
+    }
+
     private UIElement About()
     {
-        var panel = new StackPanel();
-        panel.Children.Add(Paragraph($"Didyma {BuildInfo.Version}, developed by {Brand.Author}. Free and open source under the MIT license."));
-        panel.Children.Add(Paragraph("Didyma reads only catalog metadata from the servers your query windows are connected to, with your own credentials. Nothing leaves your machine, except what you send to Gemini from the Assistant; see Settings › Assistant."));
+        var panel = new StackPanel { Margin = new Thickness(0, 14, 0, 0) };
+        panel.Children.Add(Paragraph($"Developed by {Brand.Author}. Free and open source under the MIT license."));
+        panel.Children.Add(Paragraph("Didyma reads only the catalog and code of the servers your query windows and, for SQL Search, Object Explorer are connected to, with your own credentials. Nothing leaves your machine, except what you send to Gemini from the Assistant; see Settings › Assistant."));
         panel.Children.Add(Paragraph("Settings: " + UserSettings.FilePath));
         panel.Children.Add(Paragraph("Snippets: " + SnippetStore.Folder));
 

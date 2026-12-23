@@ -37,6 +37,7 @@ internal sealed class CatalogPrewarm : IWpfTextViewCreationListener
             if (ActiveConnection.Capture() is { } connection)
             {
                 CatalogStore.For(connection).Prewarm(connection.Database);
+                Search.CodeIndexStore.IndexOnConnect(connection);
             }
         }
         catch (Exception ex)
