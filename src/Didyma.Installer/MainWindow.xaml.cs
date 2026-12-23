@@ -21,6 +21,10 @@ public partial class MainWindow : Window
     private IReadOnlyList<SsmsInstall> _targets = Array.Empty<SsmsInstall>();
     private bool _uninstalling;
 
+    /// <summary>Started by Didyma in SSMS: updates where Didyma is installed without asking, then closes.</summary>
+    internal bool Updating { get; set; }
+
+
     public MainWindow()
     {
         InitializeComponent();
@@ -44,7 +48,12 @@ public partial class MainWindow : Window
             VersionText.Text = "open source";
         }
 
-        Loaded += (_, _) => Refresh();
+        Loaded += async (_, _) =>
+        {
+            _targets = Updating ? Setup.FindSsms().Where(s => s.HasDidyma).ToList() : _targets;
+            if (_targets.Count > 0) await RunAsync(uninstall: false);
+            else Refresh();
+        };
     }
 
     private void Refresh()
@@ -90,9 +99,14 @@ public partial class MainWindow : Window
         {
             Show(Waiting);
             await WaitForSsmsToCloseAsync();
+            if (Updating && Setup.WindowsIsClosing())
+            {
+                Close();
+                return;
+            }
         }
 
-        WorkingTitle.Text = uninstall ? Strings.WorkingUninstall : Strings.WorkingInstall;
+        WorkingTitle.Text = uninstall ? Strings.WorkingUninstall : Updating ? string.Format(Strings.WorkingUpdate, Setup.PackageVersion()) : Strings.WorkingInstall;
         Steps.Children.Clear();
         var steps = (uninstall ? new[] { Strings.StepRemove, Strings.StepReady } : new[] { Strings.StepPackage, Strings.StepRegister, Strings.StepReady })
             .Select(Step).ToList();
@@ -106,21 +120,36 @@ public partial class MainWindow : Window
             if (!uninstall) await Mark(steps[0], 0.2, Task.Delay(500));
             foreach (var ssms in _targets)
             {
+                // Another SSMS may have this version already, or a newer one: an update leaves it alone.
+                if (Updating && !Setup.IsBehind(ssms)) continue;
                 var work = uninstall ? Setup.UninstallAsync(ssms) : Setup.InstallAsync(ssms);
                 await Mark(uninstall ? steps[0] : steps[1], 0.85, work);
             }
 
             await Mark(steps.Last(), 1, Task.Delay(400));
             ShowDone(uninstall);
+            if (Updating) await FinishUpdateAsync();
         }
         catch (Exception ex)
         {
             ShowFailure(Strings.ErrorTitle, ex.Message, canRetry: true);
+            App.EndUpdate();
         }
         finally
         {
             CloseButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>Opens the SSMS that was closed for the update, if one was, and leaves a moment to read that it worked.</summary>
+    private async Task FinishUpdateAsync()
+    {
+        DoneTitle.Text = string.Format(Strings.UpdatedTitle, Setup.PackageVersion());
+        var restart = App.RestartAsked;
+        DoneText.Text = restart ? Strings.UpdatedRestartText : Strings.UpdatedText;
+        if (restart) Setup.Launch(_targets.FirstOrDefault(s => s.Executable.Equals(Setup.StartedBy, StringComparison.OrdinalIgnoreCase)) ?? _targets.First());
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        Close();
     }
 
     /// <summary>The check draws itself and the eye lights up once.</summary>
@@ -259,7 +288,10 @@ public partial class MainWindow : Window
             var spin = new RotateTransform();
             step.Glyph.RenderTransformOrigin = new Point(0.3, 0.5);
             step.Glyph.RenderTransform = spin;
-            spin.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever });
+            var turn = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(0.9)) { RepeatBehavior = RepeatBehavior.Forever };
+            // Every frame redraws the whole see-through window: at 60 a second that took the processor time the installation needs.
+            Timeline.SetDesiredFrameRate(turn, 12);
+            spin.BeginAnimation(RotateTransform.AngleProperty, turn);
         }
 
         await work;

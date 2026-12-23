@@ -322,7 +322,7 @@ internal sealed class AssistantVoice : IDisposable
         var socket = new ClientWebSocket();
         try
         {
-            socket.Options.Proxy = GeminiHttp.SystemProxy();
+            socket.Options.Proxy = Web.SystemProxy();
             socket.Options.SetRequestHeader("x-goog-api-key", key);
             await socket.ConnectAsync(uri, ct).ConfigureAwait(false);
             return socket;

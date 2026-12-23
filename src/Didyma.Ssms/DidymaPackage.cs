@@ -72,6 +72,12 @@ public sealed class DidymaPackage : AsyncPackage
             if (GetGlobalService(typeof(DTE)) is DTE dte) Sessions.SessionKeeper.Start(dte, JoinableTaskFactory);
         });
 
+        Register("updates", () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (GetGlobalService(typeof(DTE)) is DTE dte) Update.Updater.Start(dte, JoinableTaskFactory, DisposalToken);
+        });
+
         if (await GetServiceAsync(typeof(IMenuCommandService)) is not OleMenuCommandService commands)
         {
             Log.Error("The menu command service is not available; Didyma commands are off.");

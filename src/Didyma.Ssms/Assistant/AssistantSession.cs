@@ -282,7 +282,7 @@ internal sealed class AssistantSession : IDisposable
 
         if (_text is null || _textKey != key)
         {
-            _text = new TextChat(GeminiHttp.Client, key, () => UserSettings.Current.AssistantTextModel, () => Instruction(voice: false),
+            _text = new TextChat(Web.Client, key, () => UserSettings.Current.AssistantTextModel, () => Instruction(voice: false),
                 toolbox.Declarations, Tracked(toolbox, live: false));
             _textKey = key;
             foreach (var entry in _entries) entry.SeenByText = entry == user || entry == answer; // a new chat has read none of the conversation

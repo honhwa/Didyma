@@ -179,4 +179,18 @@ internal static class SettingsCatalog
                 new SettingItem(nameof(DidymaSettings.AggregatesDecimals), "Most decimals shown", "Trailing zeros are dropped; halves round away from zero, as ROUND does.", Kind: SettingKind.Number, Unit: "decimals"),
             }),
     };
+
+    /// <summary>The last page: its settings, above what Didyma says about itself.</summary>
+    public static SettingSection About { get; } = new("About", "Didyma is open source under the MIT license.",
+        "M8 2.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0-11z M8 7.3v3.7 M8 5v.4", new[]
+        {
+            new SettingItem(nameof(DidymaSettings.Updates), "When there is a new version",
+                "Didyma asks GitHub once a day which version is the newest, and sends nothing about you or your servers.",
+                Kind: SettingKind.Choice, Choices: new[]
+                {
+                    (nameof(UpdateMode.Notify), "Tell me"),
+                    (nameof(UpdateMode.Automatic), "Install it when I close SSMS"),
+                    (nameof(UpdateMode.Off), "Never look"),
+                }),
+        });
 }

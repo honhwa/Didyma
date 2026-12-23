@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using Didyma.Core.Update;
 using Xunit;
 
@@ -21,7 +22,6 @@ public class UpdateManifestTests
         Assert.Equal(1600512, update.Size);
         Assert.Equal(new string('a', 64), update.Sha256);
         Assert.Equal(Repository + "/releases/download/v1.5.0/Didyma-Setup.exe", update.SetupUrl(Repository).ToString());
-        Assert.Equal(Repository + "/releases/tag/v1.5.0", update.NotesUrl(Repository).ToString());
         Assert.Equal(Repository + "/releases/latest/download/update.json", UpdateManifest.LatestUrl(Repository).ToString());
     }
 
@@ -57,6 +57,18 @@ public class UpdateManifestTests
     [InlineData("104857601")]
     [InlineData("99999999999999999999999")]
     public void A_size_is_sensible(string size) => Assert.Throws<FormatException>(() => UpdateManifest.Parse(Json(size: size)));
+
+    [Fact]
+    public void Only_the_setup_program_the_release_names_matches()
+    {
+        // The SHA-256 of "abc", from FIPS 180-2.
+        var update = UpdateManifest.Parse(Json(sha256: "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD", size: "3"));
+
+        Assert.True(update.Matches(Encoding.ASCII.GetBytes("abc")));
+        Assert.False(update.Matches(Encoding.ASCII.GetBytes("abd")));
+        Assert.False(update.Matches(Encoding.ASCII.GetBytes("abcd")));
+        Assert.False(update.Matches(Array.Empty<byte>()));
+    }
 
     [Fact]
     public void A_hash_is_64_hex_digits()

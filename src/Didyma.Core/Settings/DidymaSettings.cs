@@ -113,6 +113,11 @@ public sealed class DidymaSettings
     /// <summary>SQL Search's results per database before "Show all".</summary>
     public int SqlSearchPerDatabaseLimit { get => _sqlSearchPerDatabaseLimit; set => _sqlSearchPerDatabaseLimit = Math.Max(50, Math.Min(100000, value)); }
 
+    public UpdateMode Updates { get; set; } = UpdateMode.Notify;
+
+    /// <summary>The version that ran last, to say so once after an update; empty before the first run.</summary>
+    public string LastVersion { get; set; } = "";
+
     /// <summary>The Didyma toolbar was shown on the first start; from then on it stays as the user leaves it.</summary>
     public bool ToolbarShown { get; set; }
 

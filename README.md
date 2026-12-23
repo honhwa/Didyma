@@ -48,7 +48,28 @@ learn what comes next.
 | **Query Insights** | After every run the status bar says what it cost: `2.1 s · CPU 840 ms · 45,210 reads (353 MB) · waits PAGEIOLATCH_SH 820 ms`. *Didyma › Query Insights* adds the `SET STATISTICS IO / TIME` output as a table per table and per statement, and the findings of the plan with what to do about each: missing indexes with a ready `CREATE INDEX`, implicit conversions, lookups, large scans, spills, row estimates far off, memory grants. *Didyma › Analyze Plan* compiles the statement at the caret without running it. The query history records each run's CPU and reads and marks a run far costlier than the earlier runs of the same query. |
 | **Your way** | *Didyma › Settings* opens Didyma's own settings window: sections for completion, aliases and joins, Tab, the editor, the catalog, history, safety and the results grid, a search over every setting, and each change saved as you make it. |
 | **Editor navigation** | The name or `@variable` at the caret lights up wherever its batch uses it, and `BEGIN`, `END` or `CASE` lights up its partner. Hover a table, alias, column, function or variable to see its columns, type or signature, with the same descriptions, indexes and classifications as the list. Statements can be selected, stepped through and run one at a time, aliases and variables renamed with `F2`, and `--region name` … `--endregion` blocks fold. *Didyma › Document Outline* shows the window's regions, modules and statements as a tree (`UPDATE dbo.Orders`, `SELECT … FROM dbo.Lines`) and a click goes there. |
-| **Assistant** | *Didyma › Assistant* docks a panel beside the editor. Press `Ctrl+Alt+Space`, talk, and press it again to send, or type; drag in or `Ctrl+V` a picture with it. "In AOA get today's FL legs out of IST that haven't departed" finds `AeroOpsArchive` and `ops.FlightLeg` by their initials and writes a three-part query into the active window as one undo step, with Undo and Copy on its card. Only read-only SQL runs, and only once you press Run (or say yes), unless you chose to be asked only on Production servers; anything that changes data is written, never run. Voice and typing use your own Gemini API key. |
+| **SQL Search** (`Ctrl+Alt+F`) | Finds a table, column or any piece of text across every database on the server as you type: in names, columns, and the code of procedures, views, functions, triggers, constraints and SQL Agent jobs. A preview shows the code with every match lit up, and `Enter` opens it as `ALTER` at that line. |
+| **Updates itself** | SSMS says when there is a new Didyma. One click downloads it, installs it and opens SSMS again. |
+| **Assistant** | *Didyma › Assistant* docks a panel beside the editor. Press `Ctrl+Alt+Space` and talk: it answers when you pause, and you can talk over it. Or type; drag in or `Ctrl+V` a picture with it. "In AOA get today's FL legs out of IST that haven't departed" finds `AeroOpsArchive` and `ops.FlightLeg` by their initials and writes a three-part query into the active window as one undo step, with Undo and Copy on its card. Only read-only SQL runs, and only once you press Run (or say yes), unless you chose to be asked only on Production servers; anything that changes data is written, never run. Voice and typing use your own Gemini API key. |
+
+## SQL Search
+
+*Didyma › SQL Search*, its toolbar button or `Ctrl+Alt+F` opens it as a tab beside your queries, with
+whatever is selected in the editor already searched for; right-click a name in the editor and choose
+*Find in SQL Search* for the same.
+
+- **What it searches**: object names, column names, and the code of procedures, views, functions,
+  triggers, check and default constraints, computed columns and SQL Agent job steps, in every database
+  you can read (not `master`, `model`, `msdb` and `tempdb`) or only the ones you tick. Narrow it to names
+  or code, and to the kinds of object you want.
+- **How it matches**: plain text, whole words only, `*` and `?` wildcards, or a regular expression.
+- **What you get**: one row per object with its database, kind and number of matches, and the code below
+  with line numbers and every match highlighted. `F8` and `Shift+F8` go through the matches. `Enter` or
+  a double-click opens the object as `ALTER` in a window connected to its own database, at the line of
+  the match, its code read from the server at that moment; the right-click menu copies rows and names and
+  selects the object in Object Explorer.
+- **Why it is instant**: the code is read once in the background, two databases at a time, and kept on
+  your disk. After that only objects that changed on the server are read again (job steps every time).
 
 ## Assistant
 
@@ -56,14 +77,17 @@ learn what comes next.
 voice, typed text and pasted pictures, using your own Gemini API key from
 [aistudio.google.com](https://aistudio.google.com).
 
-- **Talk or type**: press `Ctrl+Alt+Space` to start listening, press it again — or `Esc` in the
-  panel — to send; the mic button does the same. `Enter` sends a typed message, `Shift+Enter` starts
+- **Talk or type**: press `Ctrl+Alt+Space`, or the mic button, to turn voice mode on and just talk: the
+  assistant answers when you pause, and you can talk over it. Press it again, or `Esc` in the panel, to
+  turn voice mode off. `Enter` sends a typed message, `Shift+Enter` starts
   a new line, and `Ctrl+V` or dragging in a picture attaches it to the next message (copied text
   still pastes as text) — a screenshot of a spreadsheet, an error dialog or a diagram all work. An
   attached picture waits under the box, where you can remove it, and goes with the next message you
   type or, if you talk first, ahead of what you say. It is sent without its metadata (camera, GPS).
 - **Finds things by shorthand**: the same matching Didyma's completion uses resolves "AOA" to
   `AeroOpsArchive` and "FL" or "flight leg" to `ops.FlightLeg` before any SQL is written.
+- **Knows where things are used**: "which procedures update `ops.FlightLeg`?" searches the server's code
+  with SQL Search and names what it finds.
 - **Writes, and only runs what you confirm**: a request writes T-SQL into the active query window as
   one undo step; its card offers Undo and Copy. A statement the assistant wants to run waits on a card
   that shows all of it, with Run and Not now; saying or typing yes works too. Only a read-only
@@ -76,7 +100,9 @@ voice, typed text and pasted pictures, using your own Gemini API key from
   1. **Names only** — database, schema, table and column names, types, descriptions, and the
      editor's text.
   2. **Names and small checks** — plus sampled distinct values for one column at a time, a run's row
-     count and columns, and Query Insights summaries; never result rows. Error text below level 3 has
+     count and columns, Query Insights summaries, and the first matching line of each object a code
+     search finds with its strings masked; never result rows, nor, at any level, the text of a SQL Agent
+     job step. Error text below level 3 has
      its values masked (quoted strings, parenthesised lists and numbers become `…`).
   3. **Results too** — plus the first rows of a run's results, with columns that look classified
      replaced by `(classified)` on a best-effort basis.
@@ -99,6 +125,13 @@ from the [latest release](https://github.com/umutkocak/Didyma/releases/latest) a
 clone or build anything. It finds every SSMS 22 on the machine, waits for SSMS to close, and installs
 for your Windows user only (no administrator rights). Each release also carries `Didyma.vsix` and its
 release notes.
+
+**Updates** — from 1.4.0 on you do this once. Didyma asks GitHub for the newest version when SSMS starts
+and once a day; when there is one, a bar at the top of SSMS offers *Update and restart SSMS* or *Update
+when I close SSMS*. It downloads the setup program, checks its SHA-256 against the release, installs it
+once SSMS is closed and, after a restart, offers your query windows back. *Settings › About* has *Check
+for updates*, and lets you choose to be told (default), to install new versions whenever you close SSMS
+without being asked, or never to look.
 
 <p align="center"><img src="assets/readme/setup-welcome.png" alt="Didyma setup" width="760"></p>
 
@@ -124,7 +157,9 @@ Requirements: SQL Server Management Studio 22 on Windows (x64 or Arm64). SSMS 22
 | `Tab` after a snippet name | Expand the snippet |
 | `Ctrl+Shift+V` | The Pocket: clipboard, library, history |
 | `Ctrl+Alt+H` | Query history window |
-| `Ctrl+Alt+Space` | Talk to the assistant; press again (or `Esc` in its window) to send |
+| `Ctrl+Alt+F` | SQL Search, with the editor's selection |
+| `F8` / `Shift+F8` in SQL Search | Next / previous match in the code |
+| `Ctrl+Alt+Space` | Voice mode: talk to the assistant, which answers when you pause; press again (or `Esc` in its window) to turn it off |
 | `Ctrl+K, Ctrl+D` | Format the document |
 | `Ctrl+F` on a results grid | Find in the results; `Enter` / `Shift+Enter` for the next / previous hit |
 | `Alt+Z` | Reopen the query window closed last (*Didyma › Recently Closed…* lists the last 20) |
@@ -174,16 +209,20 @@ Add, edit or delete files; Didyma picks changes up immediately and never overwri
 
 ## Privacy
 
-Didyma talks only to the SQL Servers your query windows are connected to, with your own credentials,
-and only reads catalog metadata (`sys.*` views, `sp_catalogs`, `sp_tables_ex`, `sp_columns_ex`) and,
-after a run, the window's own row in `sys.dm_exec_sessions` and its waits. *Analyze Plan* asks the server for a
+Didyma talks only to the SQL Servers your query windows are connected to and, for SQL Search, the one
+selected in Object Explorer, with your own credentials, and only reads catalog metadata (`sys.*` views, `sp_catalogs`, `sp_tables_ex`, `sp_columns_ex`), the code
+of your databases' objects and SQL Agent job steps for SQL Search and, after a run, the window's own row in `sys.dm_exec_sessions` and its waits. *Analyze Plan* asks the server for a
 plan with `SET SHOWPLAN_XML ON`, which never runs the query. It writes only when you ask it to: *Send to
 #temp Table* creates a `#temp` table in the window's own session. Nothing leaves your machine, except
-what you send to Gemini from the Assistant; see *Settings › Assistant*. Locally it keeps:
+what you send to Gemini from the Assistant; see *Settings › Assistant*. The update check downloads one
+small file from github.com and sends nothing about you or your servers; *Settings › About* turns it off.
+Locally it keeps:
 
 | What | Where |
 |---|---|
 | Catalog cache (object and column names) | `%LOCALAPPDATA%\Didyma\catalog` — *Didyma › Reload Catalog* deletes it |
+| Code for SQL Search (procedures, views, functions, triggers, constraints, job steps) | `%LOCALAPPDATA%\Didyma\catalog\code`, unless *Keep catalogs on disk* is off; *Didyma › Reload Catalog* deletes it |
+| A downloaded update | `%LOCALAPPDATA%\Didyma\updates` |
 | Gemini API key | `%APPDATA%\Didyma\assistant.key` (DPAPI-encrypted for your Windows user) |
 | What you say, type and paste to the Assistant, and the editor's SQL | Google's Gemini API, only while you use the Assistant — see "Assistant" above |
 | Query history (90 days by default) | `%APPDATA%\Didyma\history.tsv` |
@@ -223,7 +262,8 @@ feature switches itself off and SSMS keeps working.
 
 What changed in each release, and what a patch, minor or major version means, is in
 [CHANGELOG.md](CHANGELOG.md). `tools/publish-release.ps1` builds a tagged version and publishes it as a
-GitHub release with `Didyma-Setup.exe`, `Didyma.vsix` and that version's changelog as its notes.
+GitHub release with `Didyma-Setup.exe`, `Didyma.vsix`, that version's changelog as its notes, and the
+`update.json` that tells installed copies about it.
 
 Issues and pull requests are welcome. Please keep `dotnet test` green and add a test with every change
 to `Didyma.Core`. Commit messages follow Conventional Commits with a leading emoji

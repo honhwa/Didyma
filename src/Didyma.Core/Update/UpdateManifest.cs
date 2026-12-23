@@ -1,4 +1,5 @@
 using System;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -19,9 +20,15 @@ public sealed record UpdateManifest(Version Version, long Size, string Sha256)
 
     public Uri SetupUrl(string repository) => new($"{repository}/releases/download/v{Version}/Didyma-Setup.exe");
 
-    public Uri NotesUrl(string repository) => new($"{repository}/releases/tag/v{Version}");
-
     public bool IsNewerThan(string installed) => Version.TryParse(installed, out var have) && Version > have;
+
+    /// <summary>Whether this is the setup program the release names, byte for byte.</summary>
+    public bool Matches(byte[] setup)
+    {
+        if (setup.LongLength != Size) return false;
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(setup)).Replace("-", "").Equals(Sha256, StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Reads an update.json; throws <see cref="FormatException"/> when it is not one.</summary>
     public static UpdateManifest Parse(string json)
