@@ -8,21 +8,24 @@ namespace Didyma.Core.Search;
 public static class CodeIndexDiff
 {
     /// <summary>Changed: new or with a different modify_date than cached. Removed: cached but no longer present.</summary>
-    public static (IReadOnlyList<long> Changed, IReadOnlyList<long> Removed) Compare(CodeIndex cached, IReadOnlyList<(long Id, DateTime Modified)> current)
+    /// <param name="hiddenToo">Also what was cached without code: a permission to see it given since leaves modify_date as it was.</param>
+    public static (IReadOnlyList<long> Changed, IReadOnlyList<long> Removed) Compare(CodeIndex cached, IReadOnlyList<(long Id, DateTime Modified)> current, bool hiddenToo = false)
     {
-        var cachedModified = cached.Objects.ToDictionary(o => o.ObjectId, o => o.Modified);
+        // One id twice, from a server read while it changed, must not keep the database from ever refreshing again.
+        var byId = new Dictionary<long, CodeObject>();
+        foreach (var o in cached.Objects) byId[o.ObjectId] = o;
         var currentIds = new HashSet<long>();
         var changed = new List<long>();
         foreach (var (id, modified) in current)
         {
             currentIds.Add(id);
-            if (!cachedModified.TryGetValue(id, out var was) || was != modified)
+            if (!byId.TryGetValue(id, out var was) || was.Modified != modified || (hiddenToo && was.Definition is null))
             {
                 changed.Add(id);
             }
         }
 
-        var removed = cachedModified.Keys.Where(id => !currentIds.Contains(id)).ToList();
+        var removed = byId.Keys.Where(id => !currentIds.Contains(id)).ToList();
         return (changed, removed);
     }
 }

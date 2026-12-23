@@ -89,8 +89,7 @@ public class CodeSearchTests
     [Fact]
     public void Whole_word_rejects_an_embedded_candidate_but_keeps_a_later_standalone_one()
     {
-        var definition = "SELECT FlightLegId, Id FROM ops.FlightLeg;";
-        var expectedStart = definition.IndexOf(" Id ", StringComparison.Ordinal) + 1;
+        var definition = "SELECT FlightLegId\n, Id FROM ops.FlightLeg;";
         var index = new CodeIndex("AeroOps", new[]
         {
             new CodeObject(1, "AeroOps", "ops", "GetFlightLegs", CodeKind.Procedure, null, definition, Modified),
@@ -100,7 +99,8 @@ public class CodeSearchTests
 
         var hit = Assert.Single(result.Hits);
         Assert.Equal(1, hit.HitCount);
-        Assert.Equal((expectedStart, 2), hit.Positions[0]);
+        Assert.Equal(2, hit.FirstLine);
+        Assert.Equal((definition.IndexOf(" Id ", StringComparison.Ordinal) + 1, 2), Assert.Single(CodeSearch.Matches(definition, Query("Id", wholeWord: true))));
     }
 
     [Fact]

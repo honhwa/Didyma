@@ -46,4 +46,31 @@ public class CodeIndexDiffTests
         Assert.Empty(changed);
         Assert.Empty(removed);
     }
+
+    [Fact]
+    public void An_id_cached_twice_does_not_stop_the_comparison()
+    {
+        var modified = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var leg = new CodeObject(1, "AeroOps", "ops", "GetFlightLegs", CodeKind.Procedure, null, "...", modified);
+
+        var (changed, removed) = CodeIndexDiff.Compare(new CodeIndex("AeroOps", new[] { leg, leg }, modified, CodeIndexSerializer.FormatVersion), new (long Id, DateTime Modified)[] { (1, modified) });
+
+        Assert.Empty(changed);
+        Assert.Empty(removed);
+    }
+
+    [Fact]
+    public void Objects_without_code_are_read_again_only_when_asked()
+    {
+        var modified = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var cached = new CodeIndex("AeroOps", new[]
+        {
+            new CodeObject(1, "AeroOps", "ops", "GetFlightLegs", CodeKind.Procedure, null, "...", modified),
+            new CodeObject(2, "AeroOps", "crm", "GetBookings", CodeKind.Procedure, null, null, modified),
+        }, modified, CodeIndexSerializer.FormatVersion);
+        var current = new (long Id, DateTime Modified)[] { (1, modified), (2, modified) };
+
+        Assert.Empty(CodeIndexDiff.Compare(cached, current).Changed);
+        Assert.Equal(2, Assert.Single(CodeIndexDiff.Compare(cached, current, hiddenToo: true).Changed));
+    }
 }

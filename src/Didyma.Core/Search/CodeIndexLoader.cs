@@ -24,8 +24,9 @@ public static class CodeIndexLoader
     /// are new or changed, and drops the ones that are gone. Returns <paramref name="cached"/> itself
     /// when nothing changed. <paramref name="progress"/> gets 0 when object code starts being read and
     /// then each new whole percent (at most 99) as rows come in; it is never called when nothing changed.
+    /// With <paramref name="hiddenToo"/>, objects whose code could not be read before are read again.
     /// </summary>
-    public static async Task<CodeIndex> RefreshAsync(DbConnection connection, string database, CodeIndex? cached, Action<int>? progress, CancellationToken ct)
+    public static async Task<CodeIndex> RefreshAsync(DbConnection connection, string database, CodeIndex? cached, Action<int>? progress, CancellationToken ct, bool hiddenToo = false)
     {
         var current = await ReadModifyDatesAsync(connection, ct).ConfigureAwait(false);
         if (cached is null)
@@ -34,7 +35,7 @@ public static class CodeIndexLoader
             return new CodeIndex(database, all, DateTime.UtcNow, CodeIndexSerializer.FormatVersion);
         }
 
-        var (changed, removed) = CodeIndexDiff.Compare(cached, current);
+        var (changed, removed) = CodeIndexDiff.Compare(cached, current, hiddenToo);
         if (changed.Count == 0 && removed.Count == 0) return cached;
         var fetched = changed.Count == 0
             ? new List<CodeObject>()

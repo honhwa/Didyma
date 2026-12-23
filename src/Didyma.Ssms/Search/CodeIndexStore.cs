@@ -48,7 +48,12 @@ internal static class CodeIndexStore
     /// <summary>One GZip file per server, login and database (see <see cref="CodeIndexSerializer.FileNameFor"/>).</summary>
     public static readonly string CacheDir = Path.Combine(CatalogStore.CacheRoot, "code");
 
-    public static ServerIndex For(ConnectionSnapshot connection) => Servers.GetOrAdd(connection.Key, _ => new ServerIndex(connection));
+    public static ServerIndex For(ConnectionSnapshot connection)
+    {
+        var index = Servers.GetOrAdd(connection.Key, _ => new ServerIndex(connection));
+        index.Connection = connection;
+        return index;
+    }
 
     /// <summary>
     /// Called each time a query window gets focus: with SqlSearchIndexOnConnect on, the first time
@@ -88,18 +93,24 @@ internal sealed class ServerIndex
     private static readonly string[] SystemDatabases = { "master", "tempdb", "model", "msdb" };
     private static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(60);
 
-    private readonly ConnectionSnapshot _connection;
+    private volatile ConnectionSnapshot _connection;
     private readonly SemaphoreSlim _gate = new(2);
     private readonly SemaphoreSlim _diskGate = new(2);
     private readonly ConcurrentDictionary<string, CodeIndex> _indexes = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, IndexState> _states = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _dueUtc = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _failures = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Task> _running = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Task Task, bool Forced)> _running = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConditionalWeakTable<DatabaseCatalog, IReadOnlyList<CodeObject>> _names = new();
     private int _indexedOnConnect;
 
     public ServerIndex(ConnectionSnapshot connection) => _connection = connection;
+
+    /// <summary>The latest connection to this server and login: a password may have changed since the first.</summary>
+    public ConnectionSnapshot Connection
+    {
+        set => _connection = value;
+    }
 
     /// <summary>A database's index or state changed (its name; <see cref="JobsKey"/> for job steps). Raised off the UI thread.</summary>
     public event Action<string>? Changed;
@@ -125,17 +136,18 @@ internal sealed class ServerIndex
     public IReadOnlyList<CodeObject> NameOnly(DatabaseCatalog catalog) => _names.GetValue(catalog, c => CodeIndexLoader.NameOnly(c.Name, c));
 
     /// <summary>
-    /// One search over what is in memory now, names from the catalog and code from the index, the connection's own
-    /// database first. Call it off the UI thread.
+    /// One search over what is in memory now, names from the catalog and code from the index, <paramref name="first"/>'s
+    /// results before the other databases'. Call it off the UI thread.
     /// </summary>
-    public SearchResult Find(SearchQuery query, CancellationToken ct)
+    public SearchResult Find(SearchQuery query, string? first, CancellationToken ct)
     {
         var catalog = CatalogStore.For(_connection);
         var names = (query.Databases ?? Databases)
-            .OrderBy(d => !string.Equals(d, _connection.Database, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(d => !string.Equals(d, first, StringComparison.OrdinalIgnoreCase))
             .ThenBy(d => d, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
-        var loaded = catalog.LoadedDatabases.ToDictionary(d => d.Name, StringComparer.OrdinalIgnoreCase);
+        var loaded = new Dictionary<string, DatabaseCatalog>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in catalog.LoadedDatabases) loaded[d.Name] = d; // on a case-sensitive server two may differ in case only
         // Databases picked by name are asked for; all of them come in the background.
         var catalogs = names.Select(n => query.Databases is not null ? catalog.GetDatabase(n) : loaded.TryGetValue(n, out var c) ? c : null).OfType<DatabaseCatalog>().ToList();
         // One not read yet still holds its place in the order.
@@ -195,13 +207,16 @@ internal sealed class ServerIndex
         while (true)
         {
             Task task;
+            bool enough;
             lock (_running)
             {
-                if (!_running.TryGetValue(database, out task))
+                if (!_running.TryGetValue(database, out var running))
                 {
                     if (!force && (State(database).Status == IndexStatus.Denied || _dueUtc.TryGetValue(database, out var due) && DateTime.UtcNow < due)) return;
-                    _running[database] = task = Task.Run(() => RunAsync(database, ct));
+                    _running[database] = running = (Task.Run(() => RunAsync(database, force, ct)), force);
                 }
+
+                (task, enough) = (running.Task, running.Forced || !force);
             }
 
             var cancelled = new TaskCompletionSource<bool>();
@@ -211,12 +226,12 @@ internal sealed class ServerIndex
             }
 
             ct.ThrowIfCancellationRequested();
-            if (!task.IsCanceled) return;
-            // Whoever started it gave up; read it again for this caller.
+            if (!task.IsCanceled && enough) return;
+            // Whoever started it gave up, or did not ask for as much; read it again for this caller.
         }
     }
 
-    private async Task RunAsync(string database, CancellationToken ct)
+    private async Task RunAsync(string database, bool force, CancellationToken ct)
     {
         try
         {
@@ -243,7 +258,7 @@ internal sealed class ServerIndex
             await _gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                toWrite = await RefreshFromServerAsync(database, path, ct).ConfigureAwait(false);
+                toWrite = await RefreshFromServerAsync(database, path, force, ct).ConfigureAwait(false);
             }
             finally
             {
@@ -260,7 +275,7 @@ internal sealed class ServerIndex
     }
 
     /// <summary>Reads what changed from the server and publishes it; returns the new index for the disk, or null when there is none.</summary>
-    private async Task<CodeIndex?> RefreshFromServerAsync(string database, string path, CancellationToken ct)
+    private async Task<CodeIndex?> RefreshFromServerAsync(string database, string path, bool force, CancellationToken ct)
     {
         var before = State(database);
         var jobs = database == JobsKey;
@@ -271,13 +286,15 @@ internal sealed class ServerIndex
                 InitialCatalog = jobs ? "msdb" : database,
                 ApplicationName = "Didyma SQL Search",
                 ConnectTimeout = 15,
+                // A pooled one would stay in the database for minutes, in the way of a restore.
+                Pooling = false,
             };
             using var connection = new SqlConnection(builder.ConnectionString);
             await connection.OpenAsync(ct).ConfigureAwait(false);
             var cached = Get(database);
             var index = jobs
                 ? await CodeIndexLoader.RefreshJobsAsync(connection, cached, ct).ConfigureAwait(false)
-                : await CodeIndexLoader.RefreshAsync(connection, database, cached, p => SetState(database, IndexState.Loading(p)), ct).ConfigureAwait(false);
+                : await CodeIndexLoader.RefreshAsync(connection, database, cached, p => SetState(database, IndexState.Loading(p)), ct, hiddenToo: force).ConfigureAwait(false);
             var changed = !ReferenceEquals(index, cached);
             if (changed) _indexes[database] = index;
             _failures.TryRemove(database, out _);

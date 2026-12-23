@@ -65,6 +65,20 @@ public static class CodeSearch
         }
 
         var hits = new List<SearchHit>();
+
+        // Counted, not collected: a common letter in a large server's code matches tens of millions of times.
+        void AddHit(CodeObject obj, string matchKind, string text)
+        {
+            var count = 0;
+            var first = (Start: 0, Length: 0);
+            foreach (var match in ScanField(text, compiled, query.WholeWord))
+            {
+                if (count++ == 0) first = match;
+            }
+
+            if (count > 0) hits.Add(new SearchHit(obj, matchKind, count, CountLines(text, first.Start), BuildDetail(text, first.Start, first.Length)));
+        }
+
         foreach (var obj in candidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -73,20 +87,12 @@ public static class CodeSearch
             {
                 if (query.MatchOn != MatchOn.Code)
                 {
-                    var positions = ScanField(obj.Name, compiled, query.WholeWord);
-                    if (positions.Count > 0)
-                    {
-                        hits.Add(BuildHit(obj, obj.Kind == CodeKind.Column ? "Column" : "Name", obj.Name, positions));
-                    }
+                    AddHit(obj, obj.Kind == CodeKind.Column ? "Column" : "Name", obj.Name);
                 }
 
                 if (query.MatchOn != MatchOn.Name && obj.Definition != null)
                 {
-                    var positions = ScanField(obj.Definition, compiled, query.WholeWord);
-                    if (positions.Count > 0)
-                    {
-                        hits.Add(BuildHit(obj, "Code", obj.Definition, positions));
-                    }
+                    AddHit(obj, "Code", obj.Definition);
                 }
             }
             catch (RegexMatchTimeoutException)
@@ -113,7 +119,7 @@ public static class CodeSearch
 
         try
         {
-            return ScanField(text, compiled, query.WholeWord);
+            return ScanField(text, compiled, query.WholeWord).ToList();
         }
         catch (RegexMatchTimeoutException)
         {
@@ -171,13 +177,6 @@ public static class CodeSearch
         return new SearchResult(kept, truncated, null);
     }
 
-    private static SearchHit BuildHit(CodeObject obj, string matchKind, string text, List<(int Start, int Length)> positions)
-    {
-        var (start, length) = positions[0];
-        var firstLine = CountLines(text, start);
-        var detail = BuildDetail(text, start, length);
-        return new SearchHit(obj, matchKind, positions.Count, firstLine, detail, positions);
-    }
 
     private static int CountLines(string text, int position)
     {
@@ -221,22 +220,17 @@ public static class CodeSearch
         return prefix + window + suffix;
     }
 
-    private static List<(int Start, int Length)> ScanField(string? text, CompiledQuery compiled, bool wholeWord)
-    {
-        if (string.IsNullOrEmpty(text)) return new List<(int, int)>();
+    private static IEnumerable<(int Start, int Length)> ScanField(string text, CompiledQuery compiled, bool wholeWord) =>
+        wholeWord ? RawMatches(text, compiled).Where(m => IsWholeWord(text, m.Start, m.Length)) : RawMatches(text, compiled);
 
-        var raw = RawMatches(text!, compiled);
-        return wholeWord ? FilterWholeWord(text!, raw) : raw;
-    }
-
-    private static List<(int Start, int Length)> RawMatches(string text, CompiledQuery compiled)
+    private static IEnumerable<(int Start, int Length)> RawMatches(string text, CompiledQuery compiled)
     {
-        var result = new List<(int, int)>();
+        if (text.Length == 0) yield break;
 
         if (compiled.Mode == PatternMode.Plain)
         {
             var needle = compiled.PlainNeedle;
-            if (needle.Length == 0) return result;
+            if (needle.Length == 0) yield break;
 
             var index = 0;
             while (index <= text.Length - needle.Length)
@@ -244,42 +238,27 @@ public static class CodeSearch
                 var found = text.IndexOf(needle, index, StringComparison.OrdinalIgnoreCase);
                 if (found < 0) break;
 
-                result.Add((found, needle.Length));
+                yield return (found, needle.Length);
                 index = found + needle.Length;
             }
 
-            return result;
+            yield break;
         }
 
         var match = compiled.Regex!.Match(text);
         while (match.Success)
         {
-            result.Add((match.Index, match.Length));
+            yield return (match.Index, match.Length);
             var next = match.Index + Math.Max(1, match.Length);
             if (next > text.Length) break;
             match = compiled.Regex!.Match(text, next);
         }
-
-        return result;
     }
 
     private static bool IsWordChar(char c) => char.IsLetterOrDigit(c) || c == '_' || c == '@' || c == '#' || c == '$';
 
-    private static List<(int Start, int Length)> FilterWholeWord(string text, List<(int Start, int Length)> raw)
-    {
-        if (raw.Count == 0) return raw;
-
-        var result = new List<(int, int)>(raw.Count);
-        foreach (var (start, length) in raw)
-        {
-            var before = start == 0 || !IsWordChar(text[start - 1]);
-            var afterIndex = start + length;
-            var after = afterIndex >= text.Length || !IsWordChar(text[afterIndex]);
-            if (before && after) result.Add((start, length));
-        }
-
-        return result;
-    }
+    private static bool IsWholeWord(string text, int start, int length) =>
+        (start == 0 || !IsWordChar(text[start - 1])) && (start + length >= text.Length || !IsWordChar(text[start + length]));
 
     private static bool TryCompile(SearchQuery query, out CompiledQuery compiled, out string? error)
     {

@@ -8,14 +8,12 @@ namespace Didyma.Core.Search;
 /// <param name="HitCount">How many matches were found in the matched field.</param>
 /// <param name="FirstLine">The 1-based line of the first match.</param>
 /// <param name="Detail">The trimmed first matching line, at most 200 characters, centred on the first match.</param>
-/// <param name="Positions">Match offsets (and lengths) in the whole matched field (Name or Definition), for highlighting.</param>
 public sealed record SearchHit(
     CodeObject Object,
     string MatchKind,
     int HitCount,
     int FirstLine,
-    string Detail,
-    IReadOnlyList<(int Start, int Length)> Positions);
+    string Detail);
 
 /// <summary>The outcome of a <see cref="CodeSearch.Find"/> call.</summary>
 /// <param name="Hits">Matches, already ordered and capped per <see cref="SearchQuery.PerDatabaseLimit"/>.</param>

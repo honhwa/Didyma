@@ -491,7 +491,7 @@ internal sealed class SqlSearchControl : UserControl
             try
             {
                 var watch = System.Diagnostics.Stopwatch.StartNew();
-                var result = await Task.Run(() => server.Index.Find(query, searching.Token), searching.Token);
+                var result = await Task.Run(() => server.Index.Find(query, server.Connection.Database, searching.Token), searching.Token);
                 await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(searching.Token);
                 Fill(query, result, watch.Elapsed);
             }
@@ -645,17 +645,16 @@ internal sealed class SqlSearchControl : UserControl
             var module = o.Kind is CodeKind.View or CodeKind.Procedure or CodeKind.Function or CodeKind.Trigger;
             if (module)
             {
-                // To edit, the code must be the server's own of now, not the index's of up to a minute ago.
-                await Task.WhenAny(server.Index.RefreshAsync(new[] { o.Database }, force: true, CancellationToken.None), Task.Delay(TimeSpan.FromSeconds(5)));
-                var now = server.Index.Get(o.Database)?.Objects.FirstOrDefault(x => o.ObjectId == 0 ? x.Kind == o.Kind && x.Schema == o.Schema && x.Name == o.Name : x.ObjectId == o.ObjectId);
-                if (now is null && server.Index.State(o.Database).Status == IndexStatus.Ready)
+                // To edit, the code must be the server's own of now: running an ALTER of the index's could undo a colleague's change.
+                var (exists, code) = await Task.Run(() => ReadCodeAsync(server.Connection.ConnectionString, o));
+                if (!exists)
                 {
                     await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
                     GoToDefinitionCommand.Status($"{row.FullName} is no longer on the server.");
                     return;
                 }
 
-                o = now ?? o;
+                o = o with { Definition = code };
             }
 
             var (text, matches, first) = await Task.Run(() => Render(server, row.Hit, query, o));
@@ -696,6 +695,30 @@ internal sealed class SqlSearchControl : UserControl
             (Package.GetGlobalService(typeof(EnvDTE.DTE)) as EnvDTE.DTE)?.ExecuteCommand("View.ObjectExplorer");
             explorer.SynchronizeTree(node);
         });
+    }
+
+    /// <summary>
+    /// A module's code as the server has it now: whether it exists, and its text, null when encrypted or not for this login to see.
+    /// By name first, since one dropped and created again has another id; a database trigger is found by id only.
+    /// </summary>
+    private static async System.Threading.Tasks.Task<(bool Exists, string? Code)> ReadCodeAsync(string connectionString, CodeObject o)
+    {
+        var builder = new SqlConnectionStringBuilder(connectionString) { InitialCatalog = o.Database, Pooling = false };
+        using var connection = new SqlConnection(builder.ConnectionString);
+        await connection.OpenAsync().ConfigureAwait(false);
+        using var command = new SqlCommand("""
+            SELECT (SELECT definition FROM sys.sql_modules WHERE object_id = o.id)
+            FROM (SELECT ISNULL(OBJECT_ID(@name), @id) AS id) AS o
+            WHERE o.id IN (SELECT object_id FROM sys.objects UNION ALL SELECT object_id FROM sys.triggers)
+            """, connection);
+        command.Parameters.AddWithValue("@name", SqlIdentifier.Quote(o.Schema) + "." + SqlIdentifier.Quote(o.Name));
+        command.Parameters.AddWithValue("@id", o.ObjectId);
+        return await command.ExecuteScalarAsync().ConfigureAwait(false) switch
+        {
+            null => (false, null),
+            string code => (true, code),
+            _ => (true, null),
+        };
     }
 
     /// <summary>The name the server gives itself, which Object Explorer's paths start with; "." and aliases are only how it is reached.</summary>
