@@ -1,7 +1,10 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using EnvDTE;
 using Microsoft.Data.SqlClient;
+using Microsoft.SqlServer.Management.Smo.RegSvrEnum;
+using Microsoft.SqlServer.Management.UI.ConnectionDlg;
 using Microsoft.SqlServer.Management.UI.VSIntegration;
 using Microsoft.SqlServer.Management.UI.VSIntegration.Editors;
 using Microsoft.VisualStudio.Shell;
@@ -99,21 +102,36 @@ internal static class GoToDefinitionCommand
         return definition;
     }
 
-    /// <summary>A new query window on the same connection, set to the object's database, holding <paramref name="script"/>.</summary>
-    private static void Open(string? database, string script)
+    /// <summary>
+    /// A new query window set to the object's database, holding <paramref name="script"/>, with the caret on its
+    /// <paramref name="line"/>; on <paramref name="connection"/>, or else on the active window's.
+    /// </summary>
+    internal static void Open(string? database, string script, UIConnectionInfo? connection = null, int line = 1)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
             var factory = ServiceCache.ScriptFactory;
-            var info = factory.CurrentlyActiveWndConnectionInfo?.UIConnectionInfo;
-            if (info is not null) factory.CreateNewBlankScript(ScriptType.Sql, info.Copy(), null);
-            else factory.CreateNewBlankScript(ScriptType.Sql);
-            var text = (database is null ? "" : $"USE {SqlIdentifier.Quote(database)};\r\nGO\r\n\r\n") + script.Replace("\r\n", "\n").Replace("\n", "\r\n");
+            var info = connection ?? factory.CurrentlyActiveWndConnectionInfo?.UIConnectionInfo;
+            if (info is null) factory.CreateNewBlankScript(ScriptType.Sql);
+            else
+            {
+                info = info.Copy();
+                if (database is not null) UIConnectionInfoUtil.SetDatabaseName(info, database);
+                factory.CreateNewBlankScript(ScriptType.Sql, info, null);
+            }
+
+            var header = database is null ? "" : $"USE {SqlIdentifier.Quote(database)};\r\nGO\r\n\r\n";
+            var text = header + script.Replace("\r\n", "\n").Replace("\n", "\r\n");
             if (Package.GetGlobalService(typeof(DTE)) is DTE dte && dte.ActiveDocument?.Selection is TextSelection selection)
             {
                 selection.Insert(text, (int)vsInsertFlags.vsInsertFlagsInsertAtStart);
                 selection.StartOfDocument();
+                if (line > 1)
+                {
+                    selection.GotoLine(line + header.Count(c => c == '\n'));
+                    selection.ActivePoint.TryToShow(vsPaneShowHow.vsPaneShowCentered);
+                }
             }
         }
         catch (Exception ex)

@@ -87,7 +87,11 @@
       <Group guid="guidDidymaCommandSet" id="DidymaAssistantGroup" priority="0x0165">
         <Parent guid="guidDidymaCommandSet" id="DidymaMenu" />
       </Group>
-      <!-- The Didyma toolbar: the windows, then SQL Search (still empty), then Settings, with separators between. -->
+      <!-- Last in the SQL query editor's own right-click menu. -->
+      <Group guid="guidDidymaCommandSet" id="EditorContextGroup" priority="0x0F00">
+        <Parent guid="guidSQLEditorGroup" id="IDM_SQLWB_SQLSCRIPT_CONTEXT" />
+      </Group>
+      <!-- The Didyma toolbar: the windows, then SQL Search, then Settings, with separators between. -->
       <Group guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" priority="0x0100">
         <Parent guid="guidDidymaCommandSet" id="DidymaToolbar" />
       </Group>
@@ -411,6 +415,24 @@
           <ButtonText>Talk to Assistant</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidDidymaCommandSet" id="SqlSearchCommand" priority="0x0180" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="DidymaEditGroup" />
+        <Icon guid="ImageCatalogGuid" id="SearchMember" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <CommandFlag>IconAndText</CommandFlag>
+        <Strings>
+          <ButtonText>SQL Search</ButtonText>
+        </Strings>
+      </Button>
+      <!-- Searches for the selection or the name at the caret. -->
+      <Button guid="guidDidymaCommandSet" id="FindInSqlSearchCommand" priority="0x0100" type="Button">
+        <Parent guid="guidDidymaCommandSet" id="EditorContextGroup" />
+        <Icon guid="ImageCatalogGuid" id="SearchMember" />
+        <CommandFlag>IconIsMoniker</CommandFlag>
+        <Strings>
+          <ButtonText>Find in SQL Search</ButtonText>
+        </Strings>
+      </Button>
       <!-- No key bindings of their own, rarely used; Tools > Options > Environment > Keyboard can add one. -->
       <Button guid="guidDidymaCommandSet" id="RestoreLastSessionCommand" priority="0x0100" type="Button">
         <Parent guid="guidDidymaCommandSet" id="DidymaSessionGroup" />
@@ -444,6 +466,9 @@
     <CommandPlacement guid="guidDidymaCommandSet" id="QueryInsightsCommand" priority="0x0400">
       <Parent guid="guidDidymaCommandSet" id="DidymaToolbarWindowsGroup" />
     </CommandPlacement>
+    <CommandPlacement guid="guidDidymaCommandSet" id="SqlSearchCommand" priority="0x0100">
+      <Parent guid="guidDidymaCommandSet" id="DidymaToolbarSearchGroup" />
+    </CommandPlacement>
     <CommandPlacement guid="guidDidymaCommandSet" id="OptionsCommand" priority="0x0100">
       <Parent guid="guidDidymaCommandSet" id="DidymaToolbarSetupGroup" />
     </CommandPlacement>
@@ -452,6 +477,7 @@
   <KeyBindings>
     <KeyBinding guid="guidStd2K" id="cmdFormatDocument" editor="guidVSStd97" key1="K" mod1="Control" key2="D" mod2="Control" />
     <KeyBinding guid="guidDidymaCommandSet" id="QueryHistoryCommand" editor="guidVSStd97" key1="H" mod1="Control Alt" />
+    <KeyBinding guid="guidDidymaCommandSet" id="SqlSearchCommand" editor="guidVSStd97" key1="F" mod1="Control Alt" />
     <KeyBinding guid="guidDidymaCommandSet" id="PocketCommand" editor="guidVSStd97" key1="V" mod1="Control Shift" />
     <!-- The Text Editor scope gives Ctrl+Shift+V to Edit.ShowClipboardHistory; the SQL query editor scope outranks it. -->
     <KeyBinding guid="guidDidymaCommandSet" id="PocketCommand" editor="guidSqlQueryEditor" key1="V" mod1="Control Shift" />
@@ -496,6 +522,9 @@
       <IDSymbol name="AssistantCommand" value="0x010D" />
       <IDSymbol name="AssistantTalkCommand" value="0x010E" />
       <IDSymbol name="DidymaAssistantGroup" value="0x01E0" />
+      <IDSymbol name="SqlSearchCommand" value="0x010F" />
+      <IDSymbol name="FindInSqlSearchCommand" value="0x0110" />
+      <IDSymbol name="EditorContextGroup" value="0x01D0" />
       <IDSymbol name="GridDidymaGroup" value="0x1100" />
       <IDSymbol name="GridDidymaMenu" value="0x1110" />
       <IDSymbol name="GridDidymaMenuGroup" value="0x1120" />
@@ -546,14 +575,14 @@
       <IDSymbol name="DidymaSessionGroup" value="0x05F0" />
       <IDSymbol name="DidymaToolbar" value="0x1200" />
       <IDSymbol name="DidymaToolbarWindowsGroup" value="0x1210" />
-      <!-- For SQL Search's button, when it comes. -->
       <IDSymbol name="DidymaToolbarSearchGroup" value="0x1220" />
       <IDSymbol name="DidymaToolbarSetupGroup" value="0x1230" />
     </GuidSymbol>
     <!-- SSMS's SQL Query Editor (SQLEditors.pkgdef, Editors\{B5A506EB-…}): the key binding scope of query windows. -->
     <GuidSymbol name="guidSqlQueryEditor" value="{B5A506EB-11BE-4782-9A18-21265C2CA0B4}" />
-    <!-- SSMS's SQL editor menus (SQLEditors.dll): 0x70 is the results grid's right-click menu. -->
+    <!-- SSMS's SQL editor menus (SQLEditors.dll): 0x50 is the query editor's right-click menu, 0x70 the results grid's. -->
     <GuidSymbol name="guidSQLEditorGroup" value="{33F13AC3-80BB-4ecb-85BC-225435603A5E}">
+      <IDSymbol name="IDM_SQLWB_SQLSCRIPT_CONTEXT" value="0x0050" />
       <IDSymbol name="IDM_SQLWB_GRID_CONTEXT" value="0x0070" />
     </GuidSymbol>
     <!-- VSConstants.VSStd2K and VSStd2KCmdID.FORMATDOCUMENT (Edit.FormatDocument). -->

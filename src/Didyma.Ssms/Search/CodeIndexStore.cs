@@ -118,14 +118,11 @@ internal sealed class ServerIndex
         UserSettings.Current.SqlSearchIncludeJobs && Get(JobsKey) is { } jobs ? jobs.Objects : Array.Empty<CodeObject>();
 
     /// <summary>
-    /// The database's tables, views, routines and columns by name only, from the catalog; empty until
-    /// it is read. The first call for a catalog walks all its objects and columns, so call it off the
-    /// UI thread; the result is kept per catalog instance, until that database is read again.
+    /// A database's tables, views, routines and columns by name only, from its catalog. The first
+    /// call for a catalog walks all its objects and columns, so call it off the UI thread; the
+    /// result is kept per catalog instance, until that database is read again.
     /// </summary>
-    public IReadOnlyList<CodeObject> NameOnly(string database) =>
-        CatalogStore.For(_connection).GetDatabase(database) is { } catalog
-            ? _names.GetValue(catalog, c => CodeIndexLoader.NameOnly(database, c))
-            : Array.Empty<CodeObject>();
+    public IReadOnlyList<CodeObject> NameOnly(DatabaseCatalog catalog) => _names.GetValue(catalog, c => CodeIndexLoader.NameOnly(c.Name, c));
 
     /// <summary>
     /// Refreshes these databases (null: every one in <see cref="Databases"/>, and the job steps with
